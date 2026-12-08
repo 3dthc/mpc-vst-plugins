@@ -63,7 +63,8 @@ Layout file:
 Controls can have looks: built-in drawings or images (look=, img=, img_on=, base=, strip=, frames=, peak=, rms=;
 frames and popups take img=), per line or as top-level defaults (knob_look=moog): see tools/skin_assets.py. Looks,
 images and pictures need the browser renderer.
-    qlinks  "PAGE NAME" = key,key,...                  (optional, repeatable; "-" leaves a slot empty. Every 4 keys
+    qlinks  "PAGE NAME" [label="SHOWN"] = key,key,...  (optional, repeatable; "-" leaves a slot empty. label=: the name MPC
+                                                       shows when it is not the page's id, e.g. two sub-pages both shown as "FX". Every 4 keys
                                                         are one Q-Link column -- one press of the MPC One's Q-Link
                                                         button. With qlink_bounds=column, MPC outlines that column)
 Any widget line (frames and art too) can carry `banks="NAME|NAME"`: it is only on those Q-Link sub-pages of its tab
@@ -176,8 +177,10 @@ def parse_layout(path):
             top.append(line)
             continue
         if line.startswith("qlinks"):
-            m = re.match(r'qlinks\s+"([^"]+)"\s*=\s*(.+)$', line)
-            tabs[-1]["qlinks"].append((m.group(1), [k.strip() for k in m.group(2).split(",") if k.strip()]))
+            m = re.match(r'qlinks\s+"([^"]+)"(?:\s+label="([^"]*)")?\s*=\s*(.+)$', line)
+            tabs[-1]["qlinks"].append((m.group(1), [k.strip() for k in m.group(3).split(",") if k.strip()]))
+            if m.group(2) is not None:   # label="...": the name MPC shows; the quoted title stays the page's id (banks=)
+                tabs[-1].setdefault("qlabels", {})[m.group(1)] = m.group(2)
             continue
         tabs[-1]["widgets"].append(parse_widget(line))
     return tabs, top
@@ -1337,7 +1340,7 @@ def build(layout_path, params, skin_dir, art_bin, png_from_ppm):
                     raise SystemExit("layout: qlinks key %r is not a parameter" % k)
                 ql["Q-Link %d" % qlink_for_slot(s)] = index[k]
             comp = "%s|%s" % (tab["name"], title)
-            pages.append({"version": 3, "tabName": title, "fnKeyIndex": t, "fnKeySubIndex": sp,
+            pages.append({"version": 3, "tabName": tab.get("qlabels", {}).get(title, title), "fnKeyIndex": t, "fnKeySubIndex": sp,
                           "qlinkBoundsData": qlink_column_bounds(tab, keys, base_dir) if QLINK_COLUMNS else ["0 0 0 0"],
                           "componentName": comp,
                           "initialSize": "0 0 %d %d" % (W, H), "scale": 1.0})

@@ -284,6 +284,8 @@ MPC reads two maps from the skin's `Q-Links.json`:
   OxZygen's FX / FX 2: NOTES.md).
   With `when=` too (2026-12-08, device): a line carrying both, e.g. each theme's page art as `when=theme:N banks="FX 2"`,
   bakes into an image for that mode on those sub-pages only (before, `when=` won and the sub-pages' art stacked).
+  `qlinks "FX 2" label="FX" = ...` (2026-12-08, offline): a sub-page shown under another name than its id, so two pages
+  of one tab can both read "FX" (banks= still names the id).
 
 ## Built-skin check (2026-10-07)
 `tools/skin_check.py "<plugin folder>"` reads the built `TUI.json`/`Q-Links.json` and reports, per page: TOUCH (two
