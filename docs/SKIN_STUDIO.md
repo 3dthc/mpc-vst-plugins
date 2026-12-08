@@ -281,6 +281,8 @@ MPC reads two maps from the skin's `Q-Links.json`:
 - **Per sub-page controls (2026-10-07, offline):** `banks="ONE|TWO"` on a control, frame, text or art line keeps it to
   those `qlinks` pages of its tab, so each sub-page can show and touch-edit what its Q-Links turn (a step sequencer's
   PITCH / GATE lanes in the same cells). Baked parts get their own image on those sub-pages. Not yet seen on a device.
+  With `when=` too (2026-12-08, offline): a line carrying both, e.g. each theme's page art as `when=theme:N banks="FX 2"`,
+  bakes into an image for that mode on those sub-pages only (before, `when=` won and the sub-pages' art stacked).
 
 ## Built-skin check (2026-10-07)
 `tools/skin_check.py "<plugin folder>"` reads the built `TUI.json`/`Q-Links.json` and reports, per page: TOUCH (two

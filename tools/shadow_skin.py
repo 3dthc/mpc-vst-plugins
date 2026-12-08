@@ -68,7 +68,8 @@ images and pictures need the browser renderer.
                                                         button. With qlink_bounds=column, MPC outlines that column)
 Any widget line (frames and art too) can carry `banks="NAME|NAME"`: it is only on those Q-Link sub-pages of its tab
 (the tab's `qlinks` titles), so a sub-page can show and touch-edit what its Q-Links edit; its baked parts become their
-own image on those sub-pages.
+own image on those sub-pages. A line may carry both when= and banks= (a themed page per sub-page: each theme's art
+with when=theme:N banks="TWO"): its baked parts are then an image for that mode on those sub-pages only.
 Knobs and sliders take `ns=<px>` / `vs=<px>` (name / value text size; ns=0: no name; vs=0 on a knob: no value text) and `bw=<px>` (touch box and
 text width, e.g. narrower than the usual 130 px where neighbours sit close and their boxes would overlap). `knob ... lay=side [bw= bh= vs=]`: the
 knob's picture at the left of a bw x bh box (default 4 knobs wide), its value (vs= px, default 30) in the rest, no name.
@@ -852,7 +853,9 @@ def build(layout_path, params, skin_dir, art_bin, png_from_ppm):
         # when= widgets: per mode, the background redrawn with that mode's baked parts, cropped to them
         modes = {}
         for w in tab["widgets"]:
-            if cond(w):
+            if cond(w) and banks_of(w) and baked_rect(w):   # both: that mode, on those sub-pages only (a themed page per sub-page)
+                modes.setdefault((cond(w), w["banks"]), []).append(w)
+            elif cond(w):
                 modes.setdefault(cond(w), []).append(w)
             elif banks_of(w) and baked_rect(w):   # baked parts on some sub-pages only: their own image, filtered below
                 modes.setdefault(("banks", w["banks"]), []).append(w)
@@ -873,6 +876,8 @@ def build(layout_path, params, skin_dir, art_bin, png_from_ppm):
                      _bounds(bx, by - Y_OFF, bw, bh), "Mode")
             if isinstance(hnd, tuple):
                 kid_banks[id(c)] = banks_of({"banks": hnd[1]})
+                if hnd[0] != "banks":
+                    c["bounds"]["additionalInvalidatingHandles"] = [hnd[0]]
             else:
                 c["bounds"]["additionalInvalidatingHandles"] = [hnd]
             kids.append(c)
