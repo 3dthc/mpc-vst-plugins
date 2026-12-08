@@ -1588,4 +1588,34 @@ def write_skin(outdir, vendor, name, layout_path, params, art_bin, mpc_os=None, 
         # unless the port asks for compact (vst.json "skin_compact": a skin of a few MB, many themes x many widgets).
         text = json.dumps(obj, separators=(",", ":"))
         open(os.path.join(skin, f), "w").write(text if compact or len(text) > 8_000_000 else json.dumps(obj, indent=4))
+    if os.environ.get("SHADOW_SKIN_SLIM", "1") != "0":
+        slim_pngs(skin)
     return d
+
+
+def _slim_one(path):
+    """Re-save one PNG losslessly smaller: an RGBA picture with no transparency becomes RGB (MPC draws both the same),
+    and every one is written with zlib's best effort (optimize). The pixels are unchanged. -> bytes saved."""
+    from PIL import Image
+    before = os.path.getsize(path)
+    im = Image.open(path)
+    im.load()
+    if im.mode == "RGBA" and im.getchannel("A").getextrema() == (255, 255):
+        im = im.convert("RGB")
+    tmp = path + ".slim"
+    im.save(tmp, "PNG", optimize=True)
+    if os.path.getsize(tmp) < before:
+        os.replace(tmp, path)
+        return before - os.path.getsize(path)
+    os.remove(tmp)
+    return 0
+
+
+def slim_pngs(skin_dir):
+    """Every PNG in the skin, made smaller without changing a pixel (2026-12-08: OxZygen's 9-theme skin, 97 -> ~83 MB).
+    Off with SHADOW_SKIN_SLIM=0."""
+    from concurrent.futures import ProcessPoolExecutor
+    files = [os.path.join(skin_dir, f) for f in os.listdir(skin_dir) if f.endswith(".png")]
+    with ProcessPoolExecutor() as ex:
+        saved = sum(ex.map(_slim_one, files, chunksize=16))
+    print("skin pictures: %d, %.1f MB smaller (lossless)" % (len(files), saved / 1e6))
