@@ -49,8 +49,6 @@ from the Force and may differ on MPC Live/One/X/Key (e.g. `Force Documents` vs `
 - Q-Link sub-pages with their own controls and art (device, 2026-12-08, OxZygen 0.8.3 test build on an MPC Live II): a tab with two
   `qlinks` lines ("FX", "FX 2") and every line tagged `banks=` shows the second page on a second tap of the tab, as Akai's own
   plugins do; themed page art carrying both `when=theme:N` and `banks=` (shadow_skin since 16f0367) switches correctly.
-- A filmstrip meter on an engine-computed key (0..N-1 integer, `live`) redraws as the knobs that feed it turn (same build): OxZygen's
-  FX 2 envelope / LFO / wave pictures.
 
 ## Open issues (reviewed 2026-09-25)
 
