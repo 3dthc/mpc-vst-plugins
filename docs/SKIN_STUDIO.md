@@ -280,7 +280,12 @@ MPC reads two maps from the skin's `Q-Links.json`:
   top-level `qlinks_track = key,...` line (same ordering); without it, page 1's set is used.
 - **Per sub-page controls (2026-10-07, offline):** `banks="ONE|TWO"` on a control, frame, text or art line keeps it to
   those `qlinks` pages of its tab, so each sub-page can show and touch-edit what its Q-Links turn (a step sequencer's
-  PITCH / GATE lanes in the same cells). Baked parts get their own image on those sub-pages. Not yet seen on a device.
+  PITCH / GATE lanes in the same cells). Baked parts get their own image on those sub-pages. Seen on a device (2026-12-08,
+  OxZygen's FX / FX 2: NOTES.md).
+  With `when=` too (2026-12-08, device): a line carrying both, e.g. each theme's page art as `when=theme:N banks="FX 2"`,
+  bakes into an image for that mode on those sub-pages only (before, `when=` won and the sub-pages' art stacked).
+  `qlinks "FX 2" label="FX" = ...` (2026-12-08, offline): a sub-page shown under another name than its id, so two pages
+  of one tab can both read "FX" (banks= still names the id).
 
 ## Built-skin check (2026-10-07)
 `tools/skin_check.py "<plugin folder>"` reads the built `TUI.json`/`Q-Links.json` and reports, per page: TOUCH (two
@@ -307,3 +312,9 @@ binds a skin at insert and has no reload call, and that `when=` hides widgets bu
 with different navigation live in separate folders and the switch copies two small files. Recipe, engine
 contract and the measurements: [SKIN_VARIANTS.md](SKIN_VARIANTS.md). Build the folder with
 `tools/make_skinset.py`.
+
+## Smaller skins, same pixels (2026-12-08)
+
+After writing a skin, `shadow_skin` re-saves every PNG losslessly: a picture with no transparency drops its alpha channel and
+every one is written with zlib's best effort. The pixels are unchanged (checked picture by picture on OxZygen's 9-theme skin:
+97 -> 83 MB). `SHADOW_SKIN_SLIM=0` turns it off.

@@ -46,6 +46,9 @@ from the Force and may differ on MPC Live/One/X/Key (e.g. `Force Documents` vs `
   that's where to copy switch/button/menu definitions from.
 - Gen2 (offline, 2026-10-09, from the MPC OS 3.9.1 Gen2 update image's main rootfs, not a device): userland is aarch64 only, `/usr/lib/libc.so.6` is
   GNU libc 2.39, so a Gen2 plugin is a separate aarch64 build with a 2.39 glibc ceiling. See `docs/GEN2.md`.
+- Q-Link sub-pages with their own controls and art (device, 2026-12-08, OxZygen 0.8.3 test build on an MPC Live II): a tab with two
+  `qlinks` lines ("FX", "FX 2") and every line tagged `banks=` shows the second page on a second tap of the tab, as Akai's own
+  plugins do; themed page art carrying both `when=theme:N` and `banks=` (shadow_skin since 16f0367) switches correctly.
 
 ## Open issues (reviewed 2026-09-25)
 

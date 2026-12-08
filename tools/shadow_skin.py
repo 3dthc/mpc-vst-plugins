@@ -63,12 +63,14 @@ Layout file:
 Controls can have looks: built-in drawings or images (look=, img=, img_on=, base=, strip=, frames=, peak=, rms=;
 frames and popups take img=), per line or as top-level defaults (knob_look=moog): see tools/skin_assets.py. Looks,
 images and pictures need the browser renderer.
-    qlinks  "PAGE NAME" = key,key,...                  (optional, repeatable; "-" leaves a slot empty. Every 4 keys
+    qlinks  "PAGE NAME" [label="SHOWN"] = key,key,...  (optional, repeatable; "-" leaves a slot empty. label=: the name MPC
+                                                       shows when it is not the page's id, e.g. two sub-pages both shown as "FX". Every 4 keys
                                                         are one Q-Link column -- one press of the MPC One's Q-Link
                                                         button. With qlink_bounds=column, MPC outlines that column)
 Any widget line (frames and art too) can carry `banks="NAME|NAME"`: it is only on those Q-Link sub-pages of its tab
 (the tab's `qlinks` titles), so a sub-page can show and touch-edit what its Q-Links edit; its baked parts become their
-own image on those sub-pages.
+own image on those sub-pages. A line may carry both when= and banks= (a themed page per sub-page: each theme's art
+with when=theme:N banks="TWO"): its baked parts are then an image for that mode on those sub-pages only.
 Knobs and sliders take `ns=<px>` / `vs=<px>` (name / value text size; ns=0: no name; vs=0 on a knob: no value text) and `bw=<px>` (touch box and
 text width, e.g. narrower than the usual 130 px where neighbours sit close and their boxes would overlap). `knob ... lay=side [bw= bh= vs=]`: the
 knob's picture at the left of a bw x bh box (default 4 knobs wide), its value (vs= px, default 30) in the rest, no name.
@@ -175,8 +177,10 @@ def parse_layout(path):
             top.append(line)
             continue
         if line.startswith("qlinks"):
-            m = re.match(r'qlinks\s+"([^"]+)"\s*=\s*(.+)$', line)
-            tabs[-1]["qlinks"].append((m.group(1), [k.strip() for k in m.group(2).split(",") if k.strip()]))
+            m = re.match(r'qlinks\s+"([^"]+)"(?:\s+label="([^"]*)")?\s*=\s*(.+)$', line)
+            tabs[-1]["qlinks"].append((m.group(1), [k.strip() for k in m.group(3).split(",") if k.strip()]))
+            if m.group(2) is not None:   # label="...": the name MPC shows; the quoted title stays the page's id (banks=)
+                tabs[-1].setdefault("qlabels", {})[m.group(1)] = m.group(2)
             continue
         tabs[-1]["widgets"].append(parse_widget(line))
     return tabs, top
@@ -852,7 +856,9 @@ def build(layout_path, params, skin_dir, art_bin, png_from_ppm):
         # when= widgets: per mode, the background redrawn with that mode's baked parts, cropped to them
         modes = {}
         for w in tab["widgets"]:
-            if cond(w):
+            if cond(w) and banks_of(w) and baked_rect(w):   # both: that mode, on those sub-pages only (a themed page per sub-page)
+                modes.setdefault((cond(w), w["banks"]), []).append(w)
+            elif cond(w):
                 modes.setdefault(cond(w), []).append(w)
             elif banks_of(w) and baked_rect(w):   # baked parts on some sub-pages only: their own image, filtered below
                 modes.setdefault(("banks", w["banks"]), []).append(w)
@@ -873,6 +879,8 @@ def build(layout_path, params, skin_dir, art_bin, png_from_ppm):
                      _bounds(bx, by - Y_OFF, bw, bh), "Mode")
             if isinstance(hnd, tuple):
                 kid_banks[id(c)] = banks_of({"banks": hnd[1]})
+                if hnd[0] != "banks":
+                    c["bounds"]["additionalInvalidatingHandles"] = [hnd[0]]
             else:
                 c["bounds"]["additionalInvalidatingHandles"] = [hnd]
             kids.append(c)
@@ -1332,7 +1340,7 @@ def build(layout_path, params, skin_dir, art_bin, png_from_ppm):
                     raise SystemExit("layout: qlinks key %r is not a parameter" % k)
                 ql["Q-Link %d" % qlink_for_slot(s)] = index[k]
             comp = "%s|%s" % (tab["name"], title)
-            pages.append({"version": 3, "tabName": title, "fnKeyIndex": t, "fnKeySubIndex": sp,
+            pages.append({"version": 3, "tabName": tab.get("qlabels", {}).get(title, title), "fnKeyIndex": t, "fnKeySubIndex": sp,
                           "qlinkBoundsData": qlink_column_bounds(tab, keys, base_dir) if QLINK_COLUMNS else ["0 0 0 0"],
                           "componentName": comp,
                           "initialSize": "0 0 %d %d" % (W, H), "scale": 1.0})
@@ -1583,4 +1591,34 @@ def write_skin(outdir, vendor, name, layout_path, params, art_bin, mpc_os=None, 
         # unless the port asks for compact (vst.json "skin_compact": a skin of a few MB, many themes x many widgets).
         text = json.dumps(obj, separators=(",", ":"))
         open(os.path.join(skin, f), "w").write(text if compact or len(text) > 8_000_000 else json.dumps(obj, indent=4))
+    if os.environ.get("SHADOW_SKIN_SLIM", "1") != "0":
+        slim_pngs(skin)
     return d
+
+
+def _slim_one(path):
+    """Re-save one PNG losslessly smaller: an RGBA picture with no transparency becomes RGB (MPC draws both the same),
+    and every one is written with zlib's best effort (optimize). The pixels are unchanged. -> bytes saved."""
+    from PIL import Image
+    before = os.path.getsize(path)
+    im = Image.open(path)
+    im.load()
+    if im.mode == "RGBA" and im.getchannel("A").getextrema() == (255, 255):
+        im = im.convert("RGB")
+    tmp = path + ".slim"
+    im.save(tmp, "PNG", optimize=True)
+    if os.path.getsize(tmp) < before:
+        os.replace(tmp, path)
+        return before - os.path.getsize(path)
+    os.remove(tmp)
+    return 0
+
+
+def slim_pngs(skin_dir):
+    """Every PNG in the skin, made smaller without changing a pixel (2026-12-08: OxZygen's 9-theme skin, 97 -> ~83 MB).
+    Off with SHADOW_SKIN_SLIM=0."""
+    from concurrent.futures import ProcessPoolExecutor
+    files = [os.path.join(skin_dir, f) for f in os.listdir(skin_dir) if f.endswith(".png")]
+    with ProcessPoolExecutor() as ex:
+        saved = sum(ex.map(_slim_one, files, chunksize=16))
+    print("skin pictures: %d, %.1f MB smaller (lossless)" % (len(files), saved / 1e6))
