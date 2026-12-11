@@ -25,7 +25,7 @@ Layout file:
                                                         tap fires the trigger, not the text parameter.)
     enum_h  cx= cy= label="..." key=<param> [options="A,B,.."] [sw=<px>] [rows=<n>]
     enum_v  cx= cy= label="..." key=<param> [options="A,B,.."] [sw=<px>]   (options default to the param's)
-    slider_v cx= cy= w= h= label="..." key=<param>     (vertical slider; value text below)
+    slider_v cx= cy= w= h= label="..." key=<param>     (vertical slider; value text below; noval=1: none, no room for it)
     slider_h cx= cy= w= h= label="..." key=<param>     (horizontal slider; value text below)
     readout cx= cy= w= h= label="..." key=<param> [label_align=center]   (live value text;
                                                         label_align=center needs the browser renderer, "art": "html")
@@ -1049,11 +1049,13 @@ def build(layout_path, params, skin_dir, art_bin, png_from_ppm):
                 nfont = NAME_FONT("knob") if w.get("ns") is None else float(w["ns"])
                 vfont = (22.0 * LABEL_SCALE if SCALE_NAMES else 22.0) if w.get("vs") is None else float(w["vs"])
                 name_h = 0 if nfont == 0 else max(NAME_H(), round(nfont * 1.2))
-                value_h = max(26, round(vfont * 1.2))
+                # noval=1: no value text and no room for it below (a slider that is only its picture: a step row)
+                noval = w.get("noval") in ("1", "true", "True")
+                value_h = 0 if noval else max(26, round(vfont * 1.2))
                 name_y = sh_ + 2
                 value_y = name_y + name_h + (2 if name_h else 0)
-                ch = value_y + value_h + 6
-                key = "shSlider_%s_%dx%d%s%s%s" % ("v" if vert else "h", sw_, sh_, sfx, text_sfx(w, cw),
+                ch = sh_ if noval and not name_h else value_y + value_h + 6
+                key = "shSlider_%s_%dx%d%s%s%s%s" % ("v" if vert else "h", sw_, sh_, sfx, "_nv" if noval else "", text_sfx(w, cw),
                                                     ("_ls%g" % LABEL_SCALE) if SCALE_NAMES and LABEL_SCALE != 1.0 else "")
                 defs.setdefault(key, _local(key, [_action("Mouse Down", "Q-Link"),
                                                   _action("Double Click", "Show Overlay", "knob overlay"),
@@ -1063,8 +1065,8 @@ def build(layout_path, params, skin_dir, art_bin, png_from_ppm):
                                   "numFrames": nfr, "invert": False,
                                   "dragOrientation": "Vertical" if vert else "Horizontal",
                                   "handleName": "Data"}, _bounds((cw - sw_) // 2, 0, sw_, sh_), "Slider"),
-                    ] + ([_name_label(0, name_y, cw, name_h, nfont, INK)] if name_h else []) + [
-                    _value_label(0, value_y, cw, value_h, vfont, INK_DIM)]))
+                    ] + ([_name_label(0, name_y, cw, name_h, nfont, INK)] if name_h else []) + (
+                    [] if noval else [_value_label(0, value_y, cw, value_h, vfont, INK_DIM)])))
                 kids.append(_placed(key, name, i, w["cx"] - cw // 2, w["cy"] - sh_ // 2, cw, ch))
             elif kind == "meter" and lk and lk.get("look") == "native":
                 # EXPERIMENTAL, unverified (docs/ROADMAP.md "A native Meter component"): a real Meter component
