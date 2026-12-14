@@ -189,7 +189,7 @@ sed -i '/^# lib:/d' "$DROP"
 run b install.sh
 grep -qx "# lib: 2" "$DROP" && grep -qx "Environment=LD_PRELOAD=$A:$B" "$DROP" && ok "a drop-in without a format line is read as format 2" || bad "old drop-in: $(cat "$DROP")"
 
-# 12. a MockbaMod card: boot.sh exports LD_PRELOAD from a file the AddOns/run_*.sh scripts fill in, so the installer
+# 12. a firmware mod's card: its boot.sh exports LD_PRELOAD from a file the AddOns/run_*.sh scripts fill in, so the installer
 # writes a hook (and arms the file now); the hook is idempotent; uninstall removes both
 fresh; unit 'Restart=always'; ro a-w
 export MOCKBA_PRELOAD_FILE="$T/shm-ld" MOCKBA_MMPATH="$T/shm-mm" MOCKBA_ROOTS="$T/none"
@@ -222,6 +222,12 @@ fresh; printf 'ADDIN_NETWORK=1\nADDIN_LOGIN=1\nADDIN_WEB_PORT=6790\nADDIN_WEB_PO
 printf 'y\nn\n' | ADDIN_INSTALL_TEST=1 SYSTEMD_ROOT="$T/root" ADDIN_TEST_LOG="$T/log" $SH "$T/pkg-a/install.sh" -t "$T/addins/a" > "$T/out" 2>&1
 grep -q "It asks for a password" "$T/out" && ! grep -q "It has no login" "$T/out" && ok "ADDIN_LOGIN=1: the question says it asks for a password (web keys accepted)" || bad "prompt: $(cat "$T/out")"
 
+# 13b. the root can be made writable but not read-only again (busy, just after MPC restarted): a warning, and the install goes on
+fresh; unit 'Environment=LD_PRELOAD=/usr/lib/x.so'
+printf '/dev/root / ext4 ro,relatime 0 0\n' > "$T/mounts-ro"
+ADDIN_MOUNTS="$T/mounts-ro" ADDIN_REMOUNT_RO_FAILS=1 run a install.sh && [ -f "$A" ] && { grep -qs "$A" "$DROP" || line | grep -q "$A"; } && grep -q "still writable" "$T/out" \
+  && ok "a busy root: the install warns and finishes" || bad "busy root: $(cat "$T/out")"
+
 # 14. /etc is an overlay that systemd mounts after reading its units (MPC OS 3.x), on a read-only root: the drop-in alone is
 # not seen at boot, so the first install adds a reload unit pulled in by MPC's service, and the last uninstall removes it
 fresh; unit 'Environment=LD_PRELOAD=/usr/lib/x.so'; ro a-w; chmod u+w "$T/root/usr/lib/systemd/system"   # the remount makes the root writable
@@ -230,7 +236,7 @@ export ADDIN_MOUNTS="$T/mounts-ovl"
 BU="$T/root/usr/lib/systemd/system/mpc-addins-reload.service"; BW="$T/root/usr/lib/systemd/system/acvs.service.wants/mpc-addins-reload.service"
 run a install.sh
 grep -qx "After=etc.mount" "$BU" && grep -qx "Before=acvs.service" "$BU" && grep -qx "ExecStart=-/bin/systemctl daemon-reload" "$BU" \
-  && grep -qx "ConditionPathExists=/etc/systemd/system/acvs.service.d/90-mpc-addins.conf" "$BU" && [ "$(readlink "$BW")" = "../mpc-addins-reload.service" ] \
+  && grep -qx "ConditionDirectoryNotEmpty=/etc/systemd/system/acvs.service.d" "$BU" && [ "$(readlink "$BW")" = "../mpc-addins-reload.service" ] \
   && ok "overlay /etc: a reload unit, pulled in by MPC's service" || bad "boot unit: $(cat "$BU" 2>&1)"
 grep -q "mount -o remount,rw /" "$T/log" && [ "$(tail -n 3 "$T/log" | grep -c 'remount,ro /')" = 1 ] && ok "overlay /etc: the root is made writable for it, then read-only again" || bad "remount: $(cat "$T/log")"
 n=$(grep -c remount "$T/log"); run b install.sh
@@ -286,6 +292,57 @@ ADDIN_REMOUNT_FAILS=1 run a uninstall.sh
 [ ! -e "$RUNDROP" ] && ok "3.10: uninstall removes the /run drop-in" || bad "3.10: run drop-in left"
 export ADDIN_MOUNTS="$T/mounts-plain"
 
+# 18. MPC OS 3.10.1 on a Key 37 with Akai's user access on (device 2026-11-12): /etc is a writable overlay (upper layer on
+# /data) with a read-only one stacked on top. Only the top mount counts, so the drop-in is written in the writable overlay's
+# upper layer, the cached view is refreshed, and the boot-reload unit is kept. The firmware update also emptied the unit's
+# LD_PRELOAD, so the existing drop-in's base is rebuilt (its old base libraries are gone), keeping the addins.
+printf '/dev/root / ext4 ro,relatime 0 0\noverlay /etc overlay rw,relatime,lowerdir=/etc,upperdir=/data/system/etc/overlay,workdir=/data/system/etc/.work 0 0\noverlay /etc overlay ro,relatime,lowerdir=/usr/lib/az0x/user-access/etc-overlay:/etc,redirect_dir=on 0 0\n' > "$T/mounts-3101"
+export ADDIN_MOUNTS="$T/mounts-3101"
+fresh; unit 'Restart=always'; ro a-w; chmod u+w "$T/root/usr/lib/systemd/system"
+UP="$T/root/data/system/etc/overlay/systemd/system/acvs.service.d/90-mpc-addins.conf"
+mkdir -p "$(dirname "$UP")"
+printf '[Service]\n# lib: 2\n# base: /usr/lib/old.so\nEnvironment=LD_PRELOAD=/usr/lib/old.so:%s\n' "$B" > "$UP"
+run a install.sh
+grep -qx "Environment=LD_PRELOAD=$B:$A" "$UP" && grep -qx "# base: " "$UP" && [ ! -e "$DROP" ] \
+  && ok "stacked /etc: the drop-in is rewritten in the writable layer, old base dropped, addins kept" || bad "stacked write: $(cat "$UP" 2>&1; cat "$T/out")"
+grep -qx drop_caches "$T/log" && ok "stacked /etc: the cached view is refreshed after writing" || bad "no refresh: $(cat "$T/log")"
+[ -f "$BU" ] && [ -L "$BW" ] && ok "stacked /etc: the boot-reload unit is written" || bad "stacked: no boot unit: $(cat "$T/out")"
+run a uninstall.sh; run b uninstall.sh
+[ ! -e "$UP" ] && [ ! -e "$BU" ] && ok "stacked /etc: the last uninstall removes the drop-in from the writable layer, and the unit" || bad "stacked uninstall: $(ls "$(dirname "$UP")" 2>&1)"
+fresh; unit 'Restart=always'; ro a-w; chmod u+w "$T/root/usr/lib/systemd/system"; run a install.sh   # a first addin on such a device
+[ -f "$UP" ] && grep -qx "Environment=LD_PRELOAD=$A" "$UP" && [ ! -e "$DROP" ] && ok "stacked /etc: a first install also writes the writable layer" || bad "stacked first: $(cat "$T/out")"
+# 18b. Force 3.10.1 (device 2026-11-25): the same stacked /etc, and another addin's drop-in (hwremap.conf) already sets
+# LD_PRELOAD. It sorts after 90-mpc-addins.conf, so systemd reads it last and it replaces our list: the shared drop-in would never
+# load. The addin goes into that file in the writable layer instead (the read-only view of it cannot be edited), and comes out again.
+export ADDIN_MOUNTS="$T/mounts-3101"
+fresh; unit 'Restart=always'; ro a-w; chmod u+w "$T/root/usr/lib/systemd/system"
+HW="$T/root/data/system/etc/overlay/systemd/system/acvs.service.d/hwremap.conf"; HWV="$T/root/etc/systemd/system/acvs.service.d/hwremap.conf"
+mkdir -p "$(dirname "$HW")" "$(dirname "$HWV")"
+printf '[Service]\nEnvironment="LD_PRELOAD=/data/hw.so:/data/r.so"\n' | tee "$HW" > "$HWV"
+chmod a-w "$(dirname "$HWV")" "$HWV"
+run a install.sh
+grep -qx "Environment=\"LD_PRELOAD=/data/hw.so:/data/r.so:$A\"" "$HW" && [ ! -e "$DROP" ] && [ ! -e "$T/root/data/system/etc/overlay/systemd/system/acvs.service.d/90-mpc-addins.conf" ] \
+  && ok "shadowing drop-in: the addin is added to the later-sorting file in the writable layer, no shared drop-in" || bad "shadowing install: $(cat "$HW" 2>&1; cat "$T/out")"
+grep -qx drop_caches "$T/log" && ok "shadowing drop-in: the cached view is refreshed" || bad "shadowing: no refresh: $(cat "$T/log")"
+[ -f "$BU" ] && [ -L "$BW" ] && ok "shadowing drop-in: the boot-reload unit is written without a shared drop-in" || bad "shadowing: no boot unit: $(cat "$T/out")"
+run b install.sh
+cp "$HW" "$HWV.new" 2>/dev/null || true; chmod u+w "$(dirname "$HWV")" "$HWV"; cp "$HW" "$HWV"; rm -f "$HWV.new"   # the view after the cache refresh
+run a uninstall.sh
+[ -f "$BU" ] && [ -L "$BW" ] && ok "shadowing drop-in: the unit stays while another addin is listed there" || bad "shadowing: unit removed too early: $(cat "$T/out")"
+cp "$HW" "$HWV"
+run b uninstall.sh
+grep -qx 'Environment="LD_PRELOAD=/data/hw.so:/data/r.so"' "$HW" && ok "shadowing drop-in: uninstall takes the addins out again" || bad "shadowing uninstall: $(cat "$HW" 2>&1)"
+cp "$HW" "$HWV"; run a install.sh; cp "$HW" "$HWV"; run a uninstall.sh
+[ ! -e "$BU" ] && [ ! -e "$BW" ] && ok "shadowing drop-in: the unit goes with the last addin" || bad "shadowing: unit left behind"
+chmod -R u+w "$T/root"
+export ADDIN_MOUNTS="$T/mounts-plain"
+
+printf '/dev/root / ext4 ro,relatime 0 0\noverlay /etc overlay rw,lowerdir=/etc,upperdir=/data/my\\040etc 0 0\noverlay /etc overlay ro,lowerdir=/u:/etc 0 0\n' > "$T/mounts-3101-esc"
+export ADDIN_MOUNTS="$T/mounts-3101-esc"
+fresh; unit 'Restart=always'; ro a-w; chmod u+w "$T/root/usr/lib/systemd/system"; run a install.sh
+[ -f "$T/root/data/my etc/systemd/system/acvs.service.d/90-mpc-addins.conf" ] && ok "stacked /etc: an upper layer path with a space (\\040 in /proc/mounts) is decoded" || bad "escaped upperdir: $(find "$T/root/data" 2>&1 | head -5)"
+export ADDIN_MOUNTS="$T/mounts-plain"
+
 # ADDIN_FILES tools copied without their execute bit (a FAT card or stick drops it): an ELF binary or a #! script is installed 755, data 644
 fresh; unit 'Restart=always'
 sed -i 's/^ADDIN_FILES=.*/ADDIN_FILES="a.dat tool run.sh"/' "$T/pkg-a/addin.manifest"
@@ -293,5 +350,88 @@ elf "$T/pkg-a/tool" '\001\001' '\003\000' '\050\000'; printf '#!/bin/sh\necho hi
 run a install.sh
 [ -x "$T/addins/a/tool" ] && [ -x "$T/addins/a/run.sh" ] && [ ! -x "$T/addins/a/a.dat" ] && ok "tools without the bit installed executable, data not" \
     || bad "modes: $(ls -l "$T/addins/a" | tr '\n' ' ')"
+
+# 19. Hakai: /usr/bin/az01-launch-MPC sets LD_PRELOAD itself, replacing the service's list (mpc-addin-usb-audio#4, device:
+# HAKAI 3.9.1 and 3.10 on an MPC One, four `export LD_PRELOAD="... $CURSOR_SO"` lines in branches; mpc-addin-remote#7).
+# The launcher's own assignments gain the addin as well; the stock launcher (no LD_PRELOAD line) is never touched.
+L="$T/root/usr/bin/az01-launch-MPC"
+hakai() {   # shaped like Hakai's: quoted lists ending in $CURSOR_SO (one indented in a branch), plus an inline unquoted one
+    mkdir -p "$T/root/usr/bin"
+    cat > "$L" <<'EOF'
+#!/bin/sh
+# LD_PRELOAD=/commented/out.so
+CURSOR_SO=/usr/lib/libforce_cursor.so
+export LD_PRELOAD="/usr/lib/hakai_driver.so /usr/lib/customBufferSizeMPC.so $CURSOR_SO"
+if [ -n "$X" ]; then
+    export LD_PRELOAD="/usr/lib/hakai_driver.so $CURSOR_SO"
+    LD_PRELOAD=/usr/lib/hakai_driver.so:$CURSOR_SO exec /usr/bin/MPC "$@"
+fi
+exec /usr/bin/MPC "$@"
+EOF
+    chmod 755 "$L"
+}
+preload_seen() {   # what MPC would get from the launcher: its exec lines print LD_PRELOAD instead ($1: X set or not)
+    sed 's|exec /usr/bin/MPC "\$@"|printenv LD_PRELOAD; exit|' "$L" > "$T/launch-probe"; X="$1" sh "$T/launch-probe" 2>/dev/null
+}
+fresh; unit 'Restart=always'; hakai; cp "$L" "$T/launcher-orig"
+run a install.sh; run b install.sh
+[ "$(preload_seen '')" = "/usr/lib/hakai_driver.so /usr/lib/customBufferSizeMPC.so /usr/lib/libforce_cursor.so $A $B" ] \
+  && ok "Hakai: the launcher's quoted list gains both addins" || bad "Hakai quoted: $(preload_seen '')"
+[ "$(preload_seen 1)" = "/usr/lib/hakai_driver.so:/usr/lib/libforce_cursor.so:$A:$B" ] \
+  && ok "Hakai: an inline unquoted assignment gains them too" || bad "Hakai inline: $(preload_seen 1)"
+grep -qx '# LD_PRELOAD=/commented/out.so' "$L" && [ -x "$L" ] && cmp -s "$L.bak-mpc-addins" "$T/launcher-orig" \
+  && ok "Hakai: comments left alone, still executable, backup from before the first edit" || bad "Hakai: comment/mode/backup"
+grep -q "sets LD_PRELOAD itself (Hakai)" "$T/out" && grep -qx "Environment=LD_PRELOAD=$A:$B" "$DROP" \
+  && ok "Hakai: the install says so; the drop-in is still written" || bad "Hakai summary: $(cat "$T/out")"
+run a install.sh -n
+[ "$(grep -o "$A" "$L" | wc -l)" = 3 ] && ok "Hakai: installing again adds nothing" || bad "Hakai idempotent: $(cat "$L")"
+run a uninstall.sh
+[ "$(preload_seen '')" = "/usr/lib/hakai_driver.so /usr/lib/customBufferSizeMPC.so /usr/lib/libforce_cursor.so $B" ] \
+  && [ "$(preload_seen 1)" = "/usr/lib/hakai_driver.so:/usr/lib/libforce_cursor.so:$B" ] \
+  && ok "Hakai: uninstalling one leaves the other" || bad "Hakai uninstall a: $(cat "$L")"
+run b uninstall.sh
+cmp -s "$L" "$T/launcher-orig" && ok "Hakai: the last uninstall gives back the original launcher" || bad "Hakai restore: $(diff "$T/launcher-orig" "$L")"
+# the stock launcher (a Force: the same file, no LD_PRELOAD line) is not touched
+fresh; unit 'Environment=LD_PRELOAD=/usr/lib/x.so'; mkdir -p "$T/root/usr/bin"; printf '#!/bin/sh\nexec /usr/bin/MPC "$@"\n' > "$L"; cp "$L" "$T/launcher-orig"
+run a install.sh
+cmp -s "$L" "$T/launcher-orig" && [ ! -e "$L.bak-mpc-addins" ] && ! grep -q Hakai "$T/out" && ok "stock launcher left alone" || bad "stock launcher edited"
+# a read-only root: remounted around the edit; a remount that is refused leaves the launcher as it was, with a warning
+printf '/dev/root / ext4 ro,relatime 0 0\n' > "$T/mounts-ro"; export ADDIN_MOUNTS="$T/mounts-ro"
+fresh; unit 'Restart=always'; hakai; run a install.sh
+grep -qF "$A" "$L" && grep -q "remount,rw" "$T/log" && [ "$(tail -n 1 "$T/log")" != "mount -o remount,rw /" ] \
+  && ok "Hakai: a read-only root is remounted for the edit, and back" || bad "Hakai ro: $(cat "$T/log")"
+fresh; unit 'Restart=always'; hakai; cp "$L" "$T/launcher-orig"; ADDIN_REMOUNT_FAILS=1 run a install.sh
+cmp -s "$L" "$T/launcher-orig" && grep -q "could not be edited" "$T/out" && ok "Hakai: no remount, launcher untouched, warned" || bad "Hakai no remount: $(cat "$T/out")"
+export ADDIN_MOUNTS="$T/mounts-plain"
+# a launcher that is a symlink: the file it points to is edited, the link stays
+fresh; unit 'Restart=always'; hakai; mv "$L" "$T/root/usr/bin/hakai-launch"; ln -s hakai-launch "$L"; run a install.sh
+[ -L "$L" ] && grep -qF "$A" "$T/root/usr/bin/hakai-launch" && [ -f "$T/root/usr/bin/hakai-launch.bak-mpc-addins" ] \
+  && ok "Hakai: a symlinked launcher keeps its link; the target is edited" || bad "Hakai symlink: $(ls -l "$T/root/usr/bin")"
+# a name that only ends in LD_PRELOAD is not an assignment: no summary line, no backup, no rewrite, no warning
+fresh; unit 'Restart=always'; mkdir -p "$T/root/usr/bin"; printf '#!/bin/sh\nFOO_LD_PRELOAD=/x.so\nexec /usr/bin/MPC\n' > "$L"; cp "$L" "$T/launcher-orig"
+run a install.sh
+cmp -s "$L" "$T/launcher-orig" && [ ! -e "$L.bak-mpc-addins" ] && ! grep -q "Hakai\|could not be edited" "$T/out" \
+  && ok "Hakai: FOO_LD_PRELOAD= is not taken for an assignment" || bad "Hakai FOO_LD_PRELOAD: $(cat "$T/out")"
+# a shape it cannot edit (an unclosed quote): nothing is changed, with a warning
+fresh; unit 'Restart=always'; mkdir -p "$T/root/usr/bin"; printf '#!/bin/sh\nexport LD_PRELOAD="/usr/lib/x.so \\\n /usr/lib/y.so"\nexec /usr/bin/MPC\n' > "$L"; cp "$L" "$T/launcher-orig"
+run a install.sh
+cmp -s "$L" "$T/launcher-orig" && [ ! -e "$L.new" ] && grep -q "could not be edited" "$T/out" && ok "Hakai: an assignment it cannot parse leaves the launcher alone" || bad "Hakai odd shape: $(cat "$L"; cat "$T/out")"
+
+# a drive without room: refused before anything changes; a copy that fails leaves no half-made file (it would keep the drive full)
+export ADDIN_MOUNTS="$T/mounts-plain"
+stub() {   # stub <name> <body>: a folder holding a replacement for one command
+    mkdir -p "$T/stub-$1"; printf '#!/bin/sh\n%s\n' "$2" > "$T/stub-$1/$1"; chmod 755 "$T/stub-$1/$1"
+}
+stubrun() {   # stubrun <name>: install a, with that command replaced (the host sh: a BusyBox sh may run its own applet instead)
+    ADDIN_INSTALL_TEST=1 SYSTEMD_ROOT="$T/root" ADDIN_TEST_LOG="$T/log" PATH="$T/stub-$1:$PATH" sh "$T/pkg-a/install.sh" -y -t "$T/addins/a" > "$T/out" 2>&1
+}
+stub df 'echo "Filesystem 1024-blocks Used Available Capacity Mounted"; echo "x 100 99 1 99% /"'
+stub cp 'for last; do :; done; case "$last" in *a.dat.new) echo partial > "$last"; echo "cp: No space left on device" >&2; exit 1 ;; esac; exec /bin/cp "$@"'
+fresh; unit 'Restart=always'; run a install.sh; echo old > "$T/addins/a/a.dat"; : > "$T/log"
+! stubrun df && grep -q "not enough free space" "$T/out" && grep -q old "$T/addins/a/a.dat" && ! grep -q restart "$T/log" \
+  && ok "no room: refused, the installed addin untouched" || bad "no room: $(cat "$T/out")"
+! stubrun cp && [ -z "$(ls "$T/addins/a" | grep '\.new$')" ] && grep -q old "$T/addins/a/a.dat" \
+  && ok "a failed copy leaves no .new file" || bad "failed copy: $(ls "$T/addins/a"; cat "$T/out")"
+fresh; unit 'Restart=always'; ! stubrun df && [ ! -e "$T/addins/a" ] && ok "no room on a fresh install: no empty folder left" || bad "fresh, no room: $(ls "$T/addins/a" 2>&1)"
 
 [ $fails = 0 ] && echo "installer: all passed" || { echo "installer: $fails FAILED"; exit 1; }

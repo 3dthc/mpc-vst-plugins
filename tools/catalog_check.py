@@ -10,6 +10,7 @@ Standard library only.
 """
 import argparse
 import hashlib
+import html
 import json
 import os
 import posixpath
@@ -37,6 +38,27 @@ ADDIN_FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 
 
 ARCHES = ("armv7", "aarch64")   # armv7 = Gen1 MPC and Force (32-bit); aarch64 = Gen2 MPC (RK3588, 64-bit; docs/GEN2.md)
+
+
+BOM = b"\xef\xbb\xbf"   # a UTF-8 BOM, which Windows editors and PowerShell add
+
+
+def device_text(data):
+    """The bytes a device-side sh/awk file needs: no BOM, LF line endings (see device_text_problems)."""
+    if data.startswith(BOM):
+        data = data[len(BOM):]
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def device_text_problems(name, data):
+    """Why a device cannot read these bytes (None when it can): its sh and awk stop at the first CR ("Unexpected
+    token"), and a BOM is read as part of the first line. A released plugin_list.awk shipped with CRLF once."""
+    if data.startswith(BOM):
+        return "%s starts with a UTF-8 BOM; the device reads it as part of the first line" % name
+    cr = data.count(b"\r")
+    if cr:
+        return "%s has %d CR (Windows) line endings; it runs on the device, which needs LF" % (name, cr)
+    return None
 
 
 def arm64(d):
@@ -211,6 +233,32 @@ def addin_manifest_problems(am):
     return out
 
 
+PREVIOUS_TEMPLATES = os.path.join(HERE, "release", "previous")   # retired installer templates a maintainer still accepts (docs/RELEASING.md)
+
+
+def render_installer(text, sub):
+    """Fill an installer template's @PLACEHOLDERS@. On the line that assigns them (NAME='...'; SKIN='...'; ...) the plugin and folder
+    names sit inside single quotes, so an apostrophe in one ("L'Cronx - VST - MAKINA") is written '\\'' there; elsewhere (comments,
+    messages) values go in as they are. release.py and the check below both use this, so a name with an apostrophe renders the same."""
+    out = []
+    for line in text.split("\n"):
+        assign = line.startswith("NAME='")
+        for k, v in sub.items():
+            line = line.replace(k, v.replace("'", "'\\''") if assign and k in ("@NAME@", "@SKIN@") else v)
+        out.append(line)
+    return "\n".join(out)
+
+
+def template_variants(script, addin=False):
+    """Paths of the templates a release's installer script may match: this repo's current one first, then the same script in each
+    tools/release/previous/<date>/ (addin scripts in .../addin/). Missing files are skipped; an empty list means no template to compare."""
+    sub = "addin" if addin else ""
+    out = [os.path.join(HERE, "release", sub, script)]
+    if os.path.isdir(PREVIOUS_TEMPLATES):
+        out += [os.path.join(PREVIOUS_TEMPLATES, d, sub, script) for d in sorted(os.listdir(PREVIOUS_TEMPLATES))]
+    return [p for p in out if os.path.exists(p)]
+
+
 def check(zpath, catalog=False, expect_id=None, expect_repo=None, require_portable=False):
     errors, warnings = [], []
     err, warn = errors.append, warnings.append
@@ -233,6 +281,19 @@ def check(zpath, catalog=False, expect_id=None, expect_repo=None, require_portab
             t = z.read(n).decode(errors="replace")
             if t.startswith("/") or not posixpath.normpath(posixpath.join(posixpath.dirname(n), t)).startswith(top + "/"):
                 err("symlink %s points outside the package: %s" % (n, t))
+
+    # The device's sh, awk and sha256sum stop at a CR and read a BOM as part of the first line: a released
+    # plugin_list.awk shipped with CRLF once and the device's awk stopped at its first line of code (docs/RELEASING.md).
+    for f in ("install.sh", "uninstall.sh", "plugin_list.awk", "SHA256SUMS", "MODES"):
+        if f in files:
+            problem = device_text_problems(f, files[f])
+            if problem:
+                err("device-side text: " + problem)
+    for f, data in sorted(files.items()):   # a payload's own scripts: the plugin may run them on the device
+        if "/" in f and f.rsplit("/", 1)[-1].lower().endswith((".sh", ".awk")):
+            problem = device_text_problems(f, data)
+            if problem:
+                warn("device-side text: " + problem)
 
     if "mpc-plugin.json" not in files:
         err("missing mpc-plugin.json")
@@ -318,7 +379,7 @@ def check(zpath, catalog=False, expect_id=None, expect_repo=None, require_portab
             if not any(f == "payload/vst/" + e or f.startswith("payload/vst/" + e + "/") for f in files):
                 err("extra %s listed but not in payload" % e)
         entry = files["plugin.xml"].decode(errors="replace")
-        attr = dict(re.findall(r'(\w+)="([^"]*)"', entry))
+        attr = {k: html.unescape(v) for k, v in re.findall(r'(\w+)="([^"]*)"', entry)}
         if attr.get("file") != posixpath.join(m["so_dir"], m["so"]):
             err("plugin.xml file=%r doesn't match so_dir/so" % attr.get("file"))
         if attr.get("uid", "").lower() != str(m["uid"]).lower():
@@ -405,7 +466,7 @@ def check(zpath, catalog=False, expect_id=None, expect_repo=None, require_portab
                 if not any(f == base + e or f.startswith(base + e + "/") for f in files):
                     err("extra %s listed but not in the plugin folder" % e)
             entry = files.get(base + "plugin-meta.xml", b"").decode(errors="replace").strip()
-            attr = dict(re.findall(r'(\w+)="([^"]*)"', entry))
+            attr = {k: html.unescape(v) for k, v in re.findall(r'(\w+)="([^"]*)"', entry)}
             want_file = "%%payload-path%%/%s/%s" % (m["skin"], m["so"])
             if entry and attr.get("file") != want_file:
                 err("plugin-meta.xml file=%r, expected %r" % (attr.get("file"), want_file))
@@ -425,6 +486,8 @@ def check(zpath, catalog=False, expect_id=None, expect_repo=None, require_portab
                     err("plugin.json is not valid JSON")
                 if isinstance(pj, dict):
                     key = "file64" if m["arch"] == "aarch64" else "file32"
+                    if pj.get("format") != "vst2":
+                        warn("plugin.json has no \"format\": \"vst2\" (Akai's plugin.json schema requires it; MPC OS 3.10.1 lists it without, for now)")
                     if "%s - VST - %s" % (pj.get("manufacturer"), pj.get("name")) != m["skin"]:
                         err("plugin.json manufacturer/name do not make the folder name %r" % m["skin"])
                     uid = str(pj.get("uid", ""))
@@ -473,15 +536,15 @@ def check(zpath, catalog=False, expect_id=None, expect_repo=None, require_portab
     # installer: regenerate from the current template and compare (releases of the old layout were made by older templates)
     sub = {"@NAME@": m["name"], "@SO_NAME@": m["so"], "@SKIN@": m.get("skin", ""),
            "@EXTRAS@": " ".join("'%s'" % e for e in m.get("extras", [])), "@VERSION@": m["version"],
-           "@UID@": str(m.get("uid", "")), "@LEGACY_SO@": "/sdcard/vst/" + m["so"], "@USER_DATA@": " ".join(m.get("user_data", [])),
+           "@UID@": str(m.get("uid", "")), "@LEGACY_SO@": "/sdcard/vst/" + posixpath.basename(m["so"]), "@USER_DATA@": " ".join(m.get("user_data", [])),
            "@RETIRE@": ":".join(m.get("retire", [])), "@ID@": str(m.get("id", ""))}
     for script in ([] if legacy else list(ADDIN_SCRIPTS) if addin else ["install.sh", "uninstall.sh"]):
-        tpl = os.path.join(HERE, "release", "addin" if addin else "", script)
-        if os.path.exists(tpl) and script in files:
-            text = open(tpl).read()
-            for k, v in sub.items():
-                text = text.replace(k, v)
-            if text.encode() != files[script]:
+        tpls = template_variants(script, addin)
+        if tpls and script in files:
+            def rendered(tpl):
+                with open(tpl) as f:
+                    return render_installer(f.read(), sub).encode()
+            if not any(rendered(t) == files[script] for t in tpls):
                 warn("%s differs from this repo's current template (older release tool, or modified): review it" % script)
     canon = os.path.join(HERE, "release", "plugin_list.awk")
     if os.path.exists(canon) and "plugin_list.awk" in files and open(canon, "rb").read() != files["plugin_list.awk"]:

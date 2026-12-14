@@ -5,11 +5,11 @@
 # roots is registered once, the first root wins), and in MPC.settings' pluginList-arm it
 #   - adds a folder that has no entry (its plugin-meta.xml, with %payload-path% replaced by the Synths folder),
 #   - replaces an entry with the same uid whose .so is gone,
-#   - removes an entry that points into a Synths folder but whose .so is gone,
+#   - removes an entry that points into a Synths or VST2 Plugins folder but whose .so is gone,
 # (a folder whose .so is missing is ignored) and leaves every other entry alone (plugins registered another way, other tools' entries). Nothing to do = no MPC restart.
 # Backs up MPC.settings, checks the result, stops MPC before the edit and starts it after (-n: the caller does that, as for
-# install.sh -n). --dry-run only prints what it would do. Same folder rule as MockbaMod's vstscanner.sh (/media/*/Synths/*/
-# plugin-meta.xml), which instead rebuilds the whole list. Needs plugin_list.awk next to it.
+# install.sh -n). --dry-run only prints what it would do. Usual folder rule (/media/*/Synths/*/
+# plugin-meta.xml), without rebuilding the whole list. Needs plugin_list.awk next to it.
 set -e
 cd "$(dirname "$0")"
 YES=0; DEFER=0; DRY=0; ROOTS=""
@@ -32,7 +32,7 @@ if [ -z "$MPC_INSTALL_TEST" ]; then
     [ "$(id -u)" = 0 ] || die "run as root"
     command -v systemctl >/dev/null || die "systemctl not found"
 fi
-SETTINGS="${MPC_SETTINGS:-$(ls /media/az01-internal/Settings/*/MPC.settings /data/Settings/*/MPC.settings /data/Settings/*/MPC?Sample/MPC?Sample.settings 2>/dev/null | head -n 1)}"
+SETTINGS="${MPC_SETTINGS:-$(ls /media/az01-internal/Settings/*/MPC.settings /data/Settings/*/MPC.settings /data/Settings/*/MPC?Sample/MPC?Sample.settings /data/Settings/MPC?Sample/MPC?Sample.settings 2>/dev/null | head -n 1)}"
 [ -n "$SETTINGS" ] && [ -f "$SETTINGS" ] || die "MPC.settings not found (not an MPC OS device?)"
 if [ -z "$ROOTS" ]; then
     ROOTS="/sdcard/Synths"
@@ -81,7 +81,7 @@ while IFS=$TAB read -r uid file meta; do
     [ $ok = 1 ] || printf '%s\t%s\t%s\n' "$uid" "$file" "$meta" >> "$W/add"
 done < "$W/want"
 while IFS=$TAB read -r hu hf; do
-    case "$hf" in */Synths/*) [ -f "$hf" ] || printf '%s\t%s\n' "$hu" "$hf" >> "$W/drop" ;; esac
+    case "$hf" in */Synths/*|*"/VST2 Plugins/"*) [ -f "$hf" ] || printf '%s\t%s\n' "$hu" "$hf" >> "$W/drop" ;; esac
 done < "$W/have"
 
 nadd=$(wc -l < "$W/add" | tr -d ' '); ndrop=$(wc -l < "$W/drop" | tr -d ' ')
