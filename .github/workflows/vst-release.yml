@@ -429,6 +429,30 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: bash -euo pipefail "$MPC_VST/tools/release_vst3.sh" "$OS" "port/$VST_DIR/vst.json" "$GITHUB_WORKSPACE/skin" "$GITHUB_WORKSPACE/dist-$OS"
+      - name: MPC desktop software build (MPC 3 3.10.2+, the MPC skin drawn by MPC 3; docs/DESKTOP_VST3.md)
+        env:
+          OS: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          MPC_DESKTOP_SKIN="$(ls -d "$GITHUB_WORKSPACE"/skin/*/ | head -1)" MPC_DESKTOP_DATA="${DATA:+$GITHUB_WORKSPACE/$DATA}" \
+            bash "$MPC_VST/tools/build_mpc_desktop.sh" "port/$VST_DIR/vst.json" "$OS" | tee mpcd.log
+          F="$(sed -n 's/^mpc-desktop ([a-z]*): //p' mpcd.log | tail -1)"
+          [ -d "$F" ] || { echo "::error::no MPC desktop folder"; exit 1; }
+          B="$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(next(p[k] for k in ("windows-intel64","macOS-arm64") if k in p))' "$F/plugin.json")"
+          if [ "$OS" = windows ]; then
+            x86_64-w64-mingw32-gcc -O1 -static -o host.exe "$MPC_VST/tools/vst2_desktop_host.c" -lm
+            WINEDEBUG=-all wine64 ./host.exe "$F/$B" 3 | tee mpcd-test.log
+          else
+            clang -O1 -arch "$(uname -m)" -o host "$MPC_VST/tools/vst2_desktop_host.c"
+            ./host "$F/$B" 3 | tee mpcd-test.log
+          fi
+          grep -q '^all passed' mpcd-test.log || { echo "::error::the MPC desktop build failed its host test"; exit 1; }
+          mkdir -p "mpcd-$OS"; cp -R "$F" "mpcd-$OS/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.tag }}-mpc-desktop-${{ matrix.os }}
+          path: mpcd-${{ matrix.os }}/
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.tag }}-vst3-${{ matrix.os }}
@@ -440,6 +464,46 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OS: ${{ matrix.os }}
         run: gh release upload "$TAG" dist-$OS/*.zip --clobber
+
+
+  # One plugin folder for MPC 3 on every desktop OS: each desktop job's MPC desktop build, plugin.json merged
+  # (tools/mpc_desktop_zip.py), attached as <Name>-<version>-mpc-desktop.zip.
+  mpc-desktop:
+    needs: desktop
+    if: ${{ inputs.desktop }}
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      VERSION: ${{ inputs.version }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          repository: open-mpc/mpc-vst-plugins
+          ref: ${{ inputs.tools_ref }}
+          path: mpc-vst-plugins
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.tag }}-mpc-desktop-*
+          path: parts
+      - name: Join the builds
+        run: |
+          set -euo pipefail
+          mapfile -t F < <(find parts -mindepth 2 -maxdepth 2 -type d | sort)
+          [ "${#F[@]}" -gt 0 ] || { echo "::error::no MPC desktop builds"; exit 1; }
+          N="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]+"/plugin.json"))["name"].replace(" ","-"))' "${F[0]}")"
+          mkdir -p dist; python3 mpc-vst-plugins/tools/mpc_desktop_zip.py "dist/$N-$VERSION-mpc-desktop.zip" "${F[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.tag }}-mpc-desktop
+          path: dist/
+          retention-days: 14
+      - name: Attach to the draft release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/*.zip --clobber
 
 
   # Steinberg's own VST3 validator on the real OS (the Windows build is tested under Wine above, which is more forgiving: a

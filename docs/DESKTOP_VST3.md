@@ -139,7 +139,8 @@ stops the release) and zips the component on its own as `<name>-<version>-macos-
 - vst.json `"desktop_items"`: a file of desktop-only items, `<page> xy x= y= w= h= key=<param>` in layout.conf
   coordinates (`*` for every page). In the plugin window a press, drag, release or wheel inside goes to the engine as
   `set_param(key, "down|drag|up|wheel+|wheel- <x> <y>")`, x and y 0..1 across the box; the MPC skin never has it. The engine
-  reports what it moved with `mpc_engine_changed`. Shapey uses one over its graph to drag bands freely.
+  reports what it moved with `mpc_engine_changed`. Shapey uses one over its graph to drag bands freely. `edge=<px>`: a
+  press that far outside counts too where no control is, since points at the edge are drawn half outside.
 - The desktop output silences a sample that is not a number or runs past +-8 (18 dB over full scale), so one bad block
   can't reach the rest of a project. A crash handler was considered and left out: catching a crash inside a host's
   process can't be made safe (the host, Logic's sandbox and its own crash reporter own those signals).
@@ -207,6 +208,10 @@ X11 are installed (`pkg-config cairo freetype2 x11`).
   - on/off button images
   - `IndexedEnabling` panels and popups
   - value labels, which show the engine's text; name labels show the engine's name for a `dynamic_name` parameter
+  - Akai SDK parts a `skin_post.py` adds (Shapey): rows of `ColourBar` or `TrackAndThumb` sliders on consecutive parameters become
+    one smooth filled shape or line, `Pitch` envelopes that overlap become one line, an `XYPad` places its image by two parameters, a `ValueSlider` is text you drag
+- **What a host lists** comes from the layout's controls (`gen_vst.py host_hidden`). Controls a `skin_post.py` draws aren't in the
+  layout: give those parameters `"host": true` (or `false` to leave one out), or a DAW can't see or automate them.
 - **Pages.** MPC puts page tabs on its function keys; here a strip above the page holds them. The window is the page
   (1280 x 628) plus the 44 px strip, and resizes keeping that shape.
 - **Mouse.** A click is a touch:
@@ -275,3 +280,28 @@ Results on 2026-10-30, offline (x86_64, gcc 15):
 - **Reaper 7.82, Linux (Hyprland, Reaper under Xwayland), 2026-10-30:** Keyscope, Stompbox, Groover, Chordsmith, DrumGizmo and
   the Tuner each loaded from `~/.vst3`, and their windows opened and drew their skins. A tiled window scaled the page up.
   Nothing was clicked in Reaper; mouse input is covered by the offline window test only.
+
+## MPC desktop software (MPC 3, VST2 with the MPC skin)
+
+MPC 3 on Windows and macOS, **3.10.2 or later** (Akai MPC Plugin SDK 1.2, `docs/desktop-gui.md`), loads the same kind of
+plugin folder as a standalone MPC from `<Documents>/MPC 3/VST2 Plugins` (also `C:\ProgramData\Akai\MPC 3\VST2 Plugins`,
+`~/Library/Application Support/Akai/MPC 3/VST2 Plugins`) and draws the plugin's own `Plugin Skins/` in its plugin window
+(and, for an instrument, in the Program Edit panel). `tools/build_mpc_desktop.sh <vst.json> [windows|macos]` builds that
+folder from a port (after `build_port.sh`, whose skin it copies): `build/mpc-desktop/<Manufacturer> - VST - <Name>/` with
+`plugin.json` (`windows-intel64`, or `macOS-arm64` and `macOS-intel64`), the binary at the folder root (so `mpc_plugin_dir()`
+finds the folder's files) and the skin unchanged. Sources get `-DMPC_DESKTOP=1 -DMPC_DESKTOP_VST2=1`.
+
+- **windows**: mingw-w64 (the `shapey-ci`/GitHub Ubuntu toolchain), static; exports only `VSTPluginMain`/`main`, imports
+  only `KERNEL32` and `msvcrt`. `tools/vst2_desktop_host.c` (Windows: `x86_64-w64-mingw32-gcc -static`; macOS: `clang`) loads it as
+  MPC 3 does and plays audio through it.
+- **macos**: on a Mac, one universal `<Name>.vst` bundle, ad-hoc signed (MPC 3 accepts any valid signature; sharing needs a
+  Developer ID and notarisation, or the user clears the quarantine flag).
+- With no `GUI.json` / `GUI-Popout.json` the window shows `TUI.json` at 0.57 (a 1280 × 628 page is 730 × 358, small text);
+  MPC 3's window has a Scale menu (50-200 %).
+- This is for MPC 3 only; other DAWs keep the VST3/AU above, which has its own editor.
+- Releases: with , each desktop job of  also builds this, tests it (Windows under Wine,
+  macOS natively, ), and the  job joins them () into
+  : one folder for MPC 3 on Windows and Mac, with a README.
+
+Verified 2026-12-15 (Windows 11, offline host): both Shapey EQs load, play and save state. Not yet tried in MPC 3 itself
+(the test PC had 3.10.1, which does not scan these plugins).
