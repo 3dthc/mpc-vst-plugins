@@ -56,12 +56,24 @@ int main(int argc, char **argv) {
   e->dispatcher(e, 10, 0, 0, NULL, 44100.f);   /* effSetSampleRate */
   e->dispatcher(e, 11, 0, 128, NULL, 0);       /* effSetBlockSize */
   e->dispatcher(e, 12, 0, 1, NULL, 0);         /* effMainsChanged on */
+  if (getenv("HOST_WAIT_MS")) Sleep(atoi(getenv("HOST_WAIT_MS")));   /* time for a plugin that loads its samples in the background */
   static float a[2][128], b[2][128]; float *in[2] = {a[0], a[1]}, *out[2] = {b[0], b[1]};
   double peak = 0; int bad = 0;
   int key = argc > 2 ? atoi(argv[2]) : -1;
+  int synth = e->numInputs == 0;   /* an instrument: play it notes (effProcessEvents) instead of feeding it audio */
+  struct { int32_t type, byteSize, deltaFrames, flags, noteLength, noteOffset; char midiData[4]; char detune, noteOffVelocity, r1, r2; } ev;
+  struct { int32_t numEvents; intptr_t reserved; void *events[2]; } evs;
   for (int blk = 0; blk < 3000; blk++) {      /* ~8.7 s of audio */
     for (int c = 0; c < 2; c++) for (int i = 0; i < 128; i++) a[c][i] = 0.25f * sinf((blk * 128 + i) * 0.01f) + 0.05f * ((rand() / (float)RAND_MAX) - 0.5f);
     if (key >= 0 && blk % 50 == 0) e->setParameter(e, key, (blk / 50 % 2) ? 0.8f : 0.2f);
+    if (synth && blk % 100 == 10) {   /* a note every ~0.3 s, held ~0.2 s */
+      memset(&ev, 0, sizeof ev); ev.type = 1; ev.byteSize = sizeof ev;
+      ev.midiData[0] = (char)0x90; ev.midiData[1] = (char)(48 + blk / 100 % 24); ev.midiData[2] = 100;
+      evs.numEvents = 1; evs.reserved = 0; evs.events[0] = &ev; e->dispatcher(e, 25, 0, 0, &evs, 0);
+    }
+    if (synth && blk % 100 == 80) {
+      ev.midiData[0] = (char)0x80; ev.midiData[2] = 0; evs.numEvents = 1; evs.events[0] = &ev; e->dispatcher(e, 25, 0, 0, &evs, 0);
+    }
     e->processReplacing(e, in, out, 128);
     for (int c = 0; c < 2; c++) for (int i = 0; i < 128; i++) { float x = b[c][i]; if (!isfinite(x)) bad++; if (fabs(x) > peak) peak = fabs(x); }
     if (blk % 30 == 0) Sleep(1);
