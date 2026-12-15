@@ -439,6 +439,7 @@ jobs:
           F="$(sed -n 's/^mpc-desktop ([a-z]*): //p' mpcd.log | tail -1)"
           [ -d "$F" ] || { echo "::error::no MPC desktop folder"; exit 1; }
           B="$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(next(p[k] for k in ("windows-intel64","macOS-arm64") if k in p))' "$F/plugin.json")"
+          [ -z "$DATA" ] || export HOST_WAIT_MS=15000   # a plugin with sample data may load it in the background first
           if [ "$OS" = windows ]; then
             x86_64-w64-mingw32-gcc -O1 -static -o host.exe "$MPC_VST/tools/vst2_desktop_host.c" -lm
             WINEDEBUG=-all wine64 ./host.exe "$F/$B" 3 | tee mpcd-test.log
