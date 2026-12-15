@@ -526,7 +526,12 @@ static void render_events(wrap_t *w, float **out, int32_t n, int accumulate) {
  * and re-evaluates IndexedEnabling (when= panels), not only text. Each report is an audioMasterAutomate, which MPC handles
  * synchronously and which can wait on its UI thread: a plugin whose display_rev moves all the time (meters) stalled MPC's
  * audio workers ~20 ms every few seconds from the audio thread (measured on a Live III). DISPLAY_REV_THREAD
- * runs this on a normal-priority thread of the wrapper's own instead (rev_thread), every 100 ms. */
+ * runs this on a normal-priority thread of the wrapper's own instead (rev_thread), every DISPLAY_REV_MS (100 ms). A host that is
+ * slow to take the reports only slows this thread, so a graph that follows a finger can ask for more pictures (33: 30 a second).
+ * A param with "poll": false is skipped: the engine never changes it by itself. */
+#ifndef DISPLAY_REV_MS
+#define DISPLAY_REV_MS 100
+#endif
 static void rev_scan(wrap_t *w) {
     char rev[16];
     if (eng_get(w, "display_rev", rev, sizeof rev) > 0 && strcmp(rev, w->last_rev)) {
@@ -543,9 +548,12 @@ static void rev_scan(wrap_t *w) {
         }
 #endif
         for (int i = 0; i < NPARAMS; i++) {
-            if (PARAMS[i].momentary || popup_is(i) || PARAMS[i].string_display) continue;
+            if (PARAMS[i].momentary || popup_is(i) || PARAMS[i].string_display || PARAMS[i].no_poll) continue;
             float v = get_norm(w, i);
-            if (fabsf(v - w->last_norm[i]) > 1e-4f) { w->last_norm[i] = v; w->master(&w->fx, audioMasterAutomate, i, 0, 0, v); }
+            if (fabsf(v - w->last_norm[i]) > 1e-4f) {
+                w->last_norm[i] = v;
+                w->master(&w->fx, audioMasterAutomate, i, 0, 0, v);
+            }
         }
     }
 }
@@ -553,9 +561,13 @@ static void rev_scan(wrap_t *w) {
 #include <time.h>
 static void *rev_thread(void *arg) {
     wrap_t *w = arg;
+#ifdef __APPLE__
+    pthread_setname_np("vst-rev");                  /* (macOS names only the calling thread) */
+#else
     pthread_setname_np(pthread_self(), "vst-rev");
+#endif
     while (!w->rev_stop) {
-        struct timespec ts = {0, 100000000};
+        struct timespec ts = {0, DISPLAY_REV_MS * 1000000L};
         nanosleep(&ts, NULL);
         if (!w->rev_stop) rev_scan(w);
     }

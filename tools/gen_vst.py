@@ -156,7 +156,8 @@ HOST_UI_WORDS = ("theme", "scroll", "browse", "page", "tab", "skin", "colour", "
 def host_hidden(cfg, here, params):
     """The parameters a desktop host (MPC 3 in controller mode, a DAW's generic view, automation lists) doesn't list: everything
     but the sound controls. A sound control is a layout knob, slider, switch or option row, or a Q-Link; a button, readout,
-    meter, theme, browser or page control, a "live" or "legacy" value and the program parameter are not. Without a layout every
+    meter, theme, browser or page control, a "live" or "legacy" value and the program parameter are not. A parameter's own
+    "host": true / false decides instead (a control skin_post.py draws, which the layout doesn't mention). Without a layout every
     plain value is listed and only those kinds are hidden. Hidden parameters keep working (state, the plugin's own page)."""
     import re
     controls = None
@@ -180,7 +181,7 @@ def host_hidden(cfg, here, params):
         k = p["key"].lower()
         ui = any(w in k for w in HOST_UI_WORDS) or p["key"] == prog
         kind = p.get("momentary") or p.get("display") == "string" or p.get("live") or p.get("legacy") or p.get("step_of")
-        if ui or kind or (controls is not None and p["key"] not in controls):
+        if not p["host"] if "host" in p else ui or kind or (controls is not None and p["key"] not in controls):
             out.append(i)
     return out
 
@@ -235,6 +236,7 @@ def gen_params(cfg, params, out, shown=None, here=None):
         # for text changes (every 100 ms; housekeeping in vst2_wrap.c): a readout that only changes on a tap, or
         # one whose get_param() is costly. Left out of the polling too, without saying so: one the layout never mentions
         # (shown_keys); "poll": true polls it anyway (for example text the automation screen lists but the skin does not).
+        # On any other param "poll": false says the engine never changes it by itself: HAS_DISPLAY_REV's scan skips it.
         # A param the layout never mentions has nothing on screen to refresh, so it is not polled either ("poll": true keeps it).
         no_poll = int(p.get("poll", True) is False or (is_str and "poll" not in p and shown is not None and p["key"] not in shown))
         # "nudge_pct" -- for a long "display": "int" list (a bank list of up to 998): any move up to this percent of the range
