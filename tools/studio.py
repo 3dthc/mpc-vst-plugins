@@ -492,6 +492,16 @@ def tab_components(tab, defs):
     return page["componentsData"]
 
 
+def sdk_preview(im, skin_dir, sd, box):
+    """An Akai SDK part (Slider TrackAndThumb, XYPad) with its value in the middle, where a graph or a point rests; a ColourBar
+    from the middle (or empty) shows nothing there."""
+    from PIL import Image
+    name = sd["data"].get("thumbImage") or sd["data"].get("image")
+    if name:
+        img = Image.open(os.path.join(skin_dir, name)).convert("RGBA")
+        im.paste(img, (box[0] + (box[2] - img.size[0]) // 2, box[1] + (box[3] - img.size[1]) // 2), img)
+
+
 def preview(skin_dir, out_pattern, frame=40):
     """Composite a built skin into PNGs (what MPC should draw), one per page with every option parameter
     at its first option, plus "<page>_open" with the page's popups open and "<page>_mode<p>-<i>" for each
@@ -526,12 +536,19 @@ def preview(skin_dir, out_pattern, frame=40):
                 img = Image.open(os.path.join(skin_dir, cd["data"]["image"])).convert("RGBA")
                 im.paste(img, (x, y), img)
                 continue
+            if cd["type"] not in defs:   # an SDK part a skin_post.py put straight on the page: its value is the engine's
+                sdk_preview(im, skin_dir, cd, (x, y, w, h))
+                continue
             for s in defs[cd["type"]]["componentsData"]:
                 sd = s["componentData"]
                 sx, sy, sw, sh = xywh(s["bounds"])
                 if sd["type"] == "Image":
                     img = Image.open(os.path.join(skin_dir, sd["data"]["image"])).convert("RGBA")
                     im.paste(img, (x + sx, y + sy), img)
+                elif sd["type"] in ("Slider", "XYPad"):
+                    sdk_preview(im, skin_dir, sd, (x + sx, y + sy, sw, sh))
+                elif sd["type"] == "Knob" and not sd["data"].get("filmStrip"):   # ValueSlider: live text, as a Value label
+                    dr.rectangle([x + sx, y + sy, x + sx + sw - 1, y + sy + sh - 1], outline=(70, 110, 160))
                 elif sd["type"] == "Knob":
                     st = Image.open(os.path.join(skin_dir, sd["data"]["filmStrip"])).convert("RGBA")
                     # frames are image height / numFrames tall (non-square for sliders and meters, as stock);
