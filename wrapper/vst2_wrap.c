@@ -993,7 +993,15 @@ __attribute__((visibility("default"))) AEffect *VSTPluginMain(audioMasterCallbac
 #ifdef MODULE_SUBDIR
     char data_dir[600], here[512];
     const char *module_dir = MODULE_DIR;   /* an absolute MODULE_DIR is still the fallback */
+#if defined(__APPLE__) && defined(MPC_DESKTOP_VST2)
+    /* MPC 3 on a Mac: the binary is <plugin folder>/<Name>.vst/Contents/MacOS/<Name> (build_mpc_desktop.sh), and the data sits
+     * in the plugin folder beside the bundle, as on the MPC: step out of the bundle */
+    int in_dir = mpc_plugin_dir(here, sizeof here);
+    for (int up = 0; in_dir && up < 3; up++) { char *sl = strrchr(here, '/'); if (sl) *sl = 0; }
+    if (in_dir && snprintf(data_dir, sizeof data_dir, "%s/%s", here, MODULE_SUBDIR) < (int)sizeof data_dir)
+#else
     if (mpc_plugin_dir(here, sizeof here) && snprintf(data_dir, sizeof data_dir, "%s/%s", here, MODULE_SUBDIR) < (int)sizeof data_dir)
+#endif
         module_dir = data_dir;
     w->dsp = g_api->create(module_dir);
 #else
