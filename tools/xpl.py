@@ -121,6 +121,17 @@ def clean(t):
 BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
+def drop_cat_word(shown, cat):
+    """the name without a first word that only repeats its category: MPC's preset page shows the file as
+    "<category> - <name>", so "AIR" > "Air Frozen Breath" read "AIR - Air Frozen Breath". The word goes when it is the
+    category, or the category without a plural "s" (KEYS > "Key ..."), and a word is left after it ("Piano & Strings" stays)."""
+    c = cat.strip().lower()
+    w, _, rest = shown.partition(" ")
+    if c and rest.strip()[:1].isalnum() and w.lower() in (c, c[:-1] if c.endswith("s") else c):
+        return rest.strip()
+    return shown
+
+
 def write_programs(cfg_path, tsv, out_dir):
     """programs.tsv ("<name>\t<chunk hex>" per program) -> <out dir>/NNNN-<name>.xpl; returns how many."""
     import json
@@ -158,6 +169,7 @@ def write_programs(cfg_path, tsv, out_dir):
                     cat = (m.group("cat") or "").strip()
                     if "name" in catre.groupindex and m.group("name"):
                         shown = m.group("name").strip()
+            shown = drop_cat_word(shown, cat)
             fname = clean(shown)[:60] or "Preset"
             base = "%04d-%s%s" % (n, clean(cat)[:30] + "-" if clean(cat) else "", fname)
             while base.lower() in seen:

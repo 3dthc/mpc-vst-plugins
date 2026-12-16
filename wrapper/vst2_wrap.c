@@ -154,6 +154,7 @@ typedef struct {
     int has_pend0;            /* (see setParameter) */
     char last_rev[16];       /* HAS_DISPLAY_REV: the "display_rev" last seen */
     char last_eprog[24];     /* ENGINE_PROGRAM: the engine's "program" last seen */
+    int last_prog1;          /* PROG_PARAM: the program rev_scan last saw, plus one (0: never) */
     float last_norm[NPARAMS];   /* HAS_DISPLAY_REV: value last reported per param (-1 = never) */
 #ifdef DISPLAY_REV_THREAD
     pthread_t rev_th; volatile int rev_stop; int rev_th_on;   /* the display_rev reporter thread (see rev_scan) */
@@ -532,11 +533,19 @@ static void render_events(wrap_t *w, float **out, int32_t n, int accumulate) {
 #ifndef DISPLAY_REV_MS
 #define DISPLAY_REV_MS 100
 #endif
+static int get_program(wrap_t *w);
 static void rev_scan(wrap_t *w) {
     char rev[16];
     if (eng_get(w, "display_rev", rev, sizeof rev) > 0 && strcmp(rev, w->last_rev)) {
         snprintf(w->last_rev, sizeof w->last_rev, "%s", rev);
         if (!DISPLAY_REV_NO_UPDATE) w->need_update_display = 1;
+#if defined(PROG_PARAM)
+        /* The engine's own browser moved its preset parameter: under DISPLAY_REV_NO_UPDATE nothing else would tell MPC,
+         * so its PRESET name stayed on the old one. One UpdateDisplay per change (not per rev) keeps its popup open. */
+        int pg1 = get_program(w) + 1;
+        if (w->last_prog1 && pg1 != w->last_prog1) w->need_update_display = 1;
+        w->last_prog1 = pg1;
+#endif
 #if ENGINE_PROGRAM && defined(NPRESETS)
         char ep[24];
         if (eng_get(w, "program", ep, sizeof ep) > 0 && strcmp(ep, w->last_eprog)) {
