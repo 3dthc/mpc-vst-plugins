@@ -19,11 +19,23 @@ option i (IndexedEnabling: when= panels, open popups). Parameters are the VST2 i
     btn     x y w h on= off= param= id= n= [if=]   on/off image: on while the value is option id of n (n = 1: while on)
     label   x y w h param= kind=value|name text= just=l|c|r upper= colour=AARRGGBB size= style= [if=]
     hit     x y w h param= mode=radio|toggle|drag id= n= [if=]
-    xy      x y w h key= [if=]                desktop only: a press, drag, release or wheel inside goes to the engine as
+    graph   x y w h param= n= mode=fill|bipolar|line colour= src= size= ends= [if=]   n values side by side, parameters param ..
+                                              param+n-1, each 0..1 up the box, joined into one smooth shape: filled from the
+                                              bottom, filled from the middle, or a line (size px thick, in src's colour).
+                                              From a row of Akai's SDK ColourBar or TrackAndThumb sliders, as a skin_post.py
+                                              adds them; a lone one is a graph of one value (a plain bar).
+                                              Also a row of "Pitch" Envelopes on constant times (a line). ends=1: the first
+                                              value is on the box's left edge and the last on its right, else each is in the
+                                              middle of its column.
+    point   x y w h src= px= py= [if=]        an image placed by two parameters (an SDK XYPad; its touch is not drawn here:
+                                              desktop_items "xy" gives the mouse that job)
+    xy      x y w h key= edge= [if=]          desktop only: a press, drag, release or wheel inside goes to the engine as
                                               set_param(key, "down|drag|up|wheel+|wheel- <x> <y>"), x and y 0..1 across
                                               the box (top left 0 0). From vst.json "desktop_items" (third argument):
                                               lines "<page> xy x= y= w= h= key=", in layout.conf's coordinates; <page> is
                                               a page's name as the desktop tabs show it (a Q-Link page's title), or * for all.
+                                              edge=: a press up to that many px outside counts too, where no control is
+                                              (points at the edge are drawn half outside).
 """
 import json
 import os
@@ -53,6 +65,80 @@ def remap(c):
     return out
 
 
+def par(name, params, default=-1):
+    """the parameter a part's handleName means: "Parameter 12" itself, or a name its component remaps"""
+    g = re.match(r"Parameter (\d+)$", name or "")
+    return int(g.group(1)) if g else params.get(name, default)
+
+
+ENV_LEVELS = ["pitchEnvelopeLevel1Handle", "pitchEnvelopeLevel2Handle", "pitchEnvelopeLevel3Handle", "pitchEnvelopeSustainHandle",
+              "pitchEnvelopeLevel5Handle"]
+
+
+def sdk_part(sd, x, y, w, h, params, img):
+    """desktop.skin fields of an Akai SDK part (Slider ColourBar / TrackAndThumb, XYPad), or None"""
+    dd = sd.get("data", {})
+    if sd["type"] == "XYPad" and dd.get("image"):
+        return ("point", x, y, w, h, "src=%s\tpx=%d\tpy=%d" % (img(dd["image"]), par(dd["xPositionHandle"], params), par(dd["yPositionHandle"], params)))
+    if sd["type"] == "Envelope" and dd.get("envelopeType") == "Pitch":   # a piece of a longer line
+        # (MPC, measured on a Live II with every time at 1 and no handles: 2 px in from the box on every side, then five stretches of
+        # (width - 7) / 5 px, the fourth a flat hold)
+        ps, n = [par(dd[k], params) for k in ENV_LEVELS], 1
+        while n < 4 and ps[n] == ps[0] + n:
+            n += 1
+        if n < 2:
+            return None
+        return ("line", x + 2, y + 2, (w - 7) // 5, h - 4, ps[0], "mode=line\tcolour=%s\tsize=%g" % (dd["lineColour"], float(dd.get("lineWidth", 3))), n)
+    if sd["type"] != "Slider" or dd.get("direction", "Vertical") != "Vertical":
+        return None
+    p = par(dd.get("handleName", "Data"), params)
+    if dd.get("sliderType") == "ColourBar":      # MPC draws it 2 px inside its box on every side
+        return ("graph", x + 2, y + 2, w - 4, h - 4, p, "mode=%s\tcolour=%s" % ("bipolar" if dd.get("isBipolar") else "fill", dd["valueColour"]))
+    if dd.get("sliderType") == "TrackAndThumb" and dd.get("revealedImage"):   # a picture shown up to the value: filled, its top's colour
+        return ("graph", x, y, w, h, p, "mode=fill\tsrc=%s\tcolour=reveal" % img(dd["revealedImage"]))
+    if dd.get("sliderType") == "TrackAndThumb" and dd.get("thumbImage"):
+        return ("graph", x, y, w, h, p, "mode=line\tsrc=%s" % img(dd["thumbImage"]))
+    return None
+
+
+def join_graphs(lines):
+    """pieces of a graph (tuples: x, y, w, h, param, rest, cond[, values: a line, w between two]) that stand side by side -> one "graph" line each; the
+    other lines pass through. Bars on consecutive parameters make a graph of n columns. Two make it ends=1, its first value on the
+    left edge and its last on the right: a first and a last bar half as wide as the rest, and lines that overlap or meet."""
+    out, run = [], None
+
+    def flush():
+        if run:
+            x, y, w, h, p, rest, cond, n, ends = run
+            out.append("graph\tx=%d\ty=%d\tw=%d\th=%d\tparam=%d\tn=%d\t%s%s%s" % (x, y, w, h, p, n, rest, "\tends=1" if ends else "", cond))
+    col = 0                                                   # the width of the run's whole columns
+    for ln in lines:
+        if isinstance(ln, str):
+            flush(); run = None
+            out.append(ln)
+            continue
+        x, y, w, h, p, rest, cond = ln[:7]
+        line = len(ln) > 7
+        n = ln[7] if line else 1
+        if line and run and (y, h, rest, cond) == (run[1], run[3], run[5], run[6]):
+            k = p - run[4]
+            if 0 <= k < run[7] and x == run[0] + k * w:        # starts on a value the run already has
+                run[7] = max(run[7], k + n)
+                run[2] = (run[7] - 1) * w
+                continue
+        if not line and run and (x, y, h, rest, cond) == (run[0] + run[2], run[1], run[3], run[5], run[6]):
+            if p == run[4] + run[7]:
+                if run[7] == 1 and w == 2 * col:              # the first bar was half a column
+                    run[8], col = 1, w
+                if w == col or (run[8] and 2 * w == col):
+                    run[2] += w; run[7] += 1
+                    continue
+        flush()
+        run, col = [x, y, w * (n - 1) if line else w, h, p, rest, cond, n, int(line)], w
+    flush()
+    return out
+
+
 def clean(s):
     return str(s).replace("\t", " ").replace("\n", " ")
 
@@ -71,7 +157,7 @@ def extra_items(path):
         if kind != "xy":
             sys.exit("%s: unknown desktop item %r" % (path, kind))
         geo = "x=%d\ty=%d\tw=%d\th=%d" % (int(f["x"]), int(f["y"]) - 86, int(f["w"]), int(f["h"]))
-        out.setdefault(tab.upper(), []).append("xy\t%s\tkey=%s" % (geo, f["key"]) + ("\tif=%s" % f["if"] if "if" in f else ""))
+        out.setdefault(tab.upper(), []).append("xy\t%s\tkey=%s" % (geo, f["key"]) + ("\tedge=%d" % int(f["edge"]) if "edge" in f else "") + ("\tif=%s" % f["if"] if "if" in f else ""))
     return out
 
 
@@ -108,6 +194,15 @@ def convert(skin_dir, out_dir, extra_path=None):
                 if cd["data"].get("image"):
                     lines.append("img\t%s\tsrc=%s%s" % (geo, img(cd["data"]["image"]), cond))
                 continue
+            def add_sdk(part, c_cond):
+                if part[0] in ("graph", "line"):
+                    lines.append(part[1:7] + (c_cond,) + part[7:])
+                else:
+                    lines.append("point\tx=%d\ty=%d\tw=%d\th=%d\t%s%s" % (part[1:] + (c_cond,)))
+            part = sdk_part(cd, x, y, w, h, {}, img)
+            if part:
+                add_sdk(part, cond)
+                continue
             d = defs.get(cd["type"])
             if d is None:
                 continue
@@ -125,11 +220,21 @@ def convert(skin_dir, out_dir, extra_path=None):
                 sgeo = "x=%d\ty=%d\tw=%d\th=%d" % (x + sx, y + sy, sw, sh)
                 dd = sd.get("data", {})
                 p = params.get(dd.get("handleName", "Data"), data_p)
-                if sd["type"] == "Image" and dd.get("image"):
+                part = sdk_part(sd, x + sx, y + sy, sw, sh, params, img)
+                if part:
+                    inner = ",".join("%d:%d" % (q, i) for i, n, q in handles(s))
+                    add_sdk(part, cond + (("," if cond else "\tif=") + inner if inner else ""))
+                elif sd["type"] == "Image" and dd.get("image"):
                     lines.append("img\t%s\tsrc=%s%s" % (sgeo, img(dd["image"]), cond))
                 elif sd["type"] == "Knob" and dd.get("filmStrip"):
                     has_knob = True
                     lines.append("film\t%s\tsrc=%s\tparam=%d\tframes=%d%s" % (sgeo, img(dd["filmStrip"]), p, int(dd.get("numFrames") or 127), cond))
+                elif sd["type"] == "Knob" and dd.get("knobType") == "ValueSlider":   # a value you drag: its text is the control
+                    has_knob = True
+                    ts = dd["textStyle"]
+                    lines.append("label\t%s\tparam=%d\tkind=value\ttext=\tjust=%s\tupper=0\tcolour=%s\tsize=%g\tstyle=%s%s" % (
+                        sgeo, p, "c" if "horizontallyCentred" in ts.get("justification", "") else "l", ts["colour"],
+                        float(ts["font"]["height"]), clean(ts["font"].get("style", "SemiBold")), cond))
                 elif sd["type"] == "Button":
                     on, off = dd.get("onImage") or "", dd.get("offImage") or ""
                     bid, n = int(dd.get("buttonId", 1)), int(dd.get("numButtonsInGroup", 1))
@@ -161,6 +266,7 @@ def convert(skin_dir, out_dir, extra_path=None):
                 lines.append("hit\t%s\tparam=%d\tmode=%s\tid=%d\tn=%d%s" % (geo, gp, mode, bid, n, cond))
             elif data_p >= 0 and has_knob and ("Mouse Down", "Q-Link") in acts:
                 lines.append("hit\t%s\tparam=%d\tmode=drag\tid=0\tn=0%s" % (geo, data_p, cond))
+    lines = join_graphs(lines)
     for name in sorted(images):
         s = os.path.join(src_dir, name)
         if os.path.exists(s):

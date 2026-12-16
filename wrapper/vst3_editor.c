@@ -50,7 +50,8 @@ int mpc_plat_menu(void *m, const char *const *items, int n, int checked, double 
 #define MAX_TABS 32
 #define DRAG_PX 300.0     /* a vertical drag across this many skin pixels covers a knob's whole range */
 
-enum { IT_IMG, IT_FILM, IT_BTN, IT_LABEL, IT_HIT, IT_XY };
+enum { IT_IMG, IT_FILM, IT_BTN, IT_LABEL, IT_HIT, IT_XY, IT_GRAPH, IT_POINT };
+enum { GR_FILL, GR_BIPOLAR, GR_LINE };
 enum { HIT_RADIO, HIT_TOGGLE, HIT_DRAG };
 
 typedef struct { int p, i; } cond_t;
@@ -164,7 +165,8 @@ static skin_t *skin_load(void) {
             continue;
         }
         int kind = !strcmp(fl[0], "img") ? IT_IMG : !strcmp(fl[0], "film") ? IT_FILM : !strcmp(fl[0], "btn") ? IT_BTN
-                 : !strcmp(fl[0], "label") ? IT_LABEL : !strcmp(fl[0], "hit") ? IT_HIT : !strcmp(fl[0], "xy") ? IT_XY : -1;
+                 : !strcmp(fl[0], "label") ? IT_LABEL : !strcmp(fl[0], "hit") ? IT_HIT : !strcmp(fl[0], "xy") ? IT_XY
+                 : !strcmp(fl[0], "graph") ? IT_GRAPH : !strcmp(fl[0], "point") ? IT_POINT : -1;
         if (kind < 0 || tab < 0 || s->nitems == MAX_ITEMS) continue;
         item_t *it = &s->items[s->nitems++];
         it->kind = kind; it->tab = tab;
@@ -174,13 +176,35 @@ static skin_t *skin_load(void) {
         if (kind == IT_XY)   /* a desktop-only drag area: the engine's parameter by its key */
             for (int k = 0; k < NPARAMS; k++) if (!strcmp(PARAMS[k].key, field(fl, nf, "key"))) it->param = k;
         it->img = it->img2 = -1;
-        if (kind == IT_IMG || kind == IT_FILM) it->img = skin_image(s, dir, field(fl, nf, "src"));
+        if (kind == IT_IMG || kind == IT_FILM || kind == IT_POINT) it->img = skin_image(s, dir, field(fl, nf, "src"));
         if (kind == IT_BTN) { it->img = skin_image(s, dir, field(fl, nf, "on")); it->img2 = skin_image(s, dir, field(fl, nf, "off")); }
         it->frames = atoi(field(fl, nf, "frames"));
         it->id = atoi(field(fl, nf, "id"));
         it->n = atoi(field(fl, nf, "n"));
+        if (kind == IT_XY) it->n = atoi(field(fl, nf, "edge"));
         const char *m = field(fl, nf, "mode");
         it->mode = !strcmp(m, "radio") ? HIT_RADIO : !strcmp(m, "drag") ? HIT_DRAG : HIT_TOGGLE;
+        if (kind == IT_POINT) { it->param = atoi(field(fl, nf, "px")); it->id = atoi(field(fl, nf, "py")); }
+        if (kind == IT_GRAPH) {
+            it->mode = !strcmp(m, "line") ? GR_LINE : !strcmp(m, "bipolar") ? GR_BIPOLAR : GR_FILL;
+            it->colour = (uint32_t)strtoul(field(fl, nf, "colour"), NULL, 16);
+            it->size = *field(fl, nf, "size") ? (float)atof(field(fl, nf, "size")) : 3;
+            it->id = atoi(field(fl, nf, "ends"));
+            int k = skin_image(s, dir, field(fl, nf, "src"));
+            if (k >= 0 && s->img[k] && !strcmp(field(fl, nf, "colour"), "reveal")) {   /* a fill: the picture's top colour */
+                cairo_surface_flush(s->img[k]);
+                memcpy(&it->colour, cairo_image_surface_get_data(s->img[k]) + (cairo_image_surface_get_width(s->img[k]) / 2) * 4, 4);
+                uint32_t a = it->colour >> 24;   /* (cairo keeps it premultiplied) */
+                if (a) it->colour = a << 24 | (((it->colour >> 16 & 255) * 255 / a) << 16) | (((it->colour >> 8 & 255) * 255 / a) << 8) | ((it->colour & 255) * 255 / a);
+            } else if (k >= 0 && s->img[k] && cairo_image_surface_get_format(s->img[k]) != CAIRO_FORMAT_A8) {   /* a line: as thick as its image, in its middle pixel's colour */
+                int iw = cairo_image_surface_get_width(s->img[k]), ih = cairo_image_surface_get_height(s->img[k]);
+                cairo_surface_flush(s->img[k]);
+                memcpy(&it->colour, cairo_image_surface_get_data(s->img[k]) + (ih / 2) * cairo_image_surface_get_stride(s->img[k]) + (iw / 2) * 4, 4);
+                it->colour |= 0xff000000u;
+                it->size = ih;
+            }
+            if (it->param < 0 || it->n < 1 || it->param + it->n > NPARAMS) { s->nitems--; continue; }
+        }
         if (kind == IT_LABEL) {
             const char *j = field(fl, nf, "just"), *st = field(fl, nf, "style");
             it->just = *j == 'c' ? 1 : *j == 'r' ? 2 : 0;
@@ -273,6 +297,42 @@ static void draw_text(skin_t *s, cairo_t *cr, const item_t *it, const char *text
     cairo_restore(cr);
 }
 
+/* n values across the box, each 0..1 up it, as one shape: through the middle of each value's column, or edge to edge (id: ends=1) */
+static void draw_graph(v3_t *w, cairo_t *cr, const item_t *it) {
+    int ends = it->id && it->n > 1;
+    double cw = (double)it->w / (ends ? it->n - 1 : it->n), base = it->y + (it->mode == GR_BIPOLAR ? it->h / 2.0 : it->h), y = 0;
+    int some = it->mode == GR_LINE;
+    cairo_save(cr);
+    cairo_rectangle(cr, it->x, it->y, it->w, it->h);
+    cairo_clip(cr);
+    double prev = 0;
+    for (int i = 0; i < it->n; i++) {
+        prev = y;
+        y = it->y + it->h * (1 - clamp01(ed_norm(w, it->param + i)));
+        if (fabs(y - base) > 0.01) some = 1;
+        if (!i && ends) { cairo_move_to(cr, it->x, y); continue; }
+        if (!i) {   /* half a column to each edge: the slope carries on */
+            double next = it->n > 1 ? it->y + it->h * (1 - clamp01(ed_norm(w, it->param + 1))) : y;
+            cairo_move_to(cr, it->x, y - (next - y) / 2);
+        }
+        cairo_line_to(cr, it->x + (ends ? i : i + 0.5) * cw, y);
+    }
+    if (!ends) cairo_line_to(cr, it->x + it->w, it->n > 1 ? y + (y - prev) / 2 : y);
+    uint32_t c = it->colour;
+    cairo_set_source_rgba(cr, ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0, ((c >> 24) & 255) / 255.0);
+    if (it->mode == GR_LINE) {
+        cairo_set_line_width(cr, it->size);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        cairo_stroke(cr);
+    } else if (some) {
+        cairo_line_to(cr, it->x + it->w, base);
+        cairo_line_to(cr, it->x, base);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+    }
+    cairo_restore(cr);
+}
+
 static void draw_tabs(skin_t *s, cairo_t *cr, int cur) {
     cairo_set_source_rgb(cr, 0.06, 0.06, 0.08);
     cairo_rectangle(cr, 0, 0, s->w, TAB_H);
@@ -321,6 +381,12 @@ static void draw_page(skin_t *s, v3_t *w, cairo_t *cr, int tab) {
             int on = it->param >= 0 && ed_option(w, it->param, it->n > 1 ? it->n : 1) == (it->n > 1 ? it->id : 1);
             int k = on ? it->img : it->img2;
             if (k >= 0 && s->img[k]) draw_image(cr, s->img[k], it->x, it->y, it->w, it->h, 0, cairo_image_surface_get_height(s->img[k]));
+        } else if (it->kind == IT_GRAPH) {
+            draw_graph(w, cr, it);
+        } else if (it->kind == IT_POINT && it->img >= 0 && s->img[it->img]) {   /* an XYPad keeps its whole image inside its box */
+            cairo_surface_t *im = s->img[it->img];
+            int iw = cairo_image_surface_get_width(im), ih = cairo_image_surface_get_height(im);
+            draw_image(cr, im, it->x + clamp01(ed_norm(w, it->param)) * (it->w - iw), it->y + (1 - clamp01(ed_norm(w, it->id))) * (it->h - ih), iw, ih, 0, ih);
         } else if (it->kind == IT_LABEL) {
             ed_text(w, it, text, sizeof text);
             draw_text(s, cr, it, text);
@@ -343,6 +409,8 @@ static uint64_t page_hash(skin_t *s, v3_t *w, int tab) {
         } else {
             uint64_t v = (uint64_t)llround(ed_norm(w, it->param) * 1e6);
             h = (h ^ v) * 1099511628211ull;
+            if (it->kind == IT_POINT) h = (h ^ (uint64_t)llround(ed_norm(w, it->id) * 1e6)) * 1099511628211ull;
+            for (int k = 1; it->kind == IT_GRAPH && k < it->n; k++) h = (h ^ (uint64_t)llround(ed_norm(w, it->param + k) * 1e6)) * 1099511628211ull;
         }
     }
     return h;
@@ -486,13 +554,14 @@ static const item_t *hit_at(view_t *v, double px, double py) {
 }
 
 /* skin "xy" items: presses, drags and the wheel go to the engine as text, "<what> <x> <y>" with x, y 0..1 across the box */
-static const item_t *xy_at(view_t *v, double px, double py) {
+static const item_t *xy_at(view_t *v, double px, double py, int edge) {   /* edge: also up to the item's "edge" px outside */
     for (int j = 0; j < NPARAMS; j++)   /* an open list may lie over the area: it takes the clicks */
         if (popup_is(j) && v->w->open[j] > 0.5) return NULL;
     for (int i = v->skin->nitems - 1; i >= 0; i--) {
         const item_t *it = &v->skin->items[i];
         if (it->tab != v->tab || it->kind != IT_XY || it->param < 0) continue;
-        if (px < it->x || py < it->y || px >= it->x + it->w || py >= it->y + it->h) continue;
+        int m = edge ? it->n : 0;
+        if (px < it->x - m || py < it->y - m || px >= it->x + it->w + m || py >= it->y + it->h + m) continue;
         if (ed_shown(v->w, it)) return it;
     }
     return NULL;
@@ -523,9 +592,10 @@ static void press(view_t *v, double px, double py) {
         if (t >= 0 && t < v->skin->ntabs && t != v->tab) { v->tab = t; close_popups(v, -1); v->dirty = 1; }
         return;
     }
-    const item_t *xy = xy_at(v, px, py - TAB_H);
+    const item_t *xy = xy_at(v, px, py - TAB_H, 0), *it = xy ? NULL : hit_at(v, px, py - TAB_H);
+    /* just outside, where no control is: a point at the area's edge is drawn half out there */
+    if (!xy && (!it || (it->param >= 0 && it->param < NPARAMS && !strcmp(PARAMS[it->param].key, "noop")))) xy = xy_at(v, px, py - TAB_H, 1);
     if (xy) { close_popups(v, -1); v->xy = xy; xy_send(v, xy, "down", px, py - TAB_H); return; }
-    const item_t *it = hit_at(v, px, py - TAB_H);
     if (!it) { close_popups(v, -1); return; }
     int p = it->param;
     if (p < 0 || p >= NPARAMS) return;
@@ -537,6 +607,7 @@ static void press(view_t *v, double px, double py) {
         return;
     }
     const param_t *pp = &PARAMS[p];
+    if (it->mode == HIT_DRAG || !strcmp(pp->key, "noop")) close_popups(v, -1);   /* a value, or a part that only blocks touches: not in a list */
     if (it->mode == HIT_DRAG) {
         v->drag_param = p;
         v->drag_start_v = get_norm(v->w, p);
@@ -578,7 +649,7 @@ static void unpress(view_t *v) {
 
 static void wheel(view_t *v, double px, double py, int up) {
     if (py < TAB_H) return;
-    const item_t *xy = xy_at(v, px, py - TAB_H);
+    const item_t *xy = xy_at(v, px, py - TAB_H, 0);
     if (xy) { xy_send(v, xy, up ? "wheel+" : "wheel-", px, py - TAB_H); return; }
     const item_t *it = hit_at(v, px, py - TAB_H);
     if (!it || it->param < 0 || it->param >= NPARAMS || popup_is(it->param)) return;
