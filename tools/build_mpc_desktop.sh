@@ -72,7 +72,8 @@ LD="$CC"; [ -z "$CXXLINK" ] || LD="$CXX"
 rm -rf "$OUT/$BIN"
 if [ "$TARGET" = macos ]; then
   mkdir -p "$OUT/$BIN/Contents/MacOS"
-  $LD $LINK $OBJS $LIBS -lpthread -o "$OUT/$BIN/Contents/MacOS/$NAME"
+  WEAK="$(grep -ho '[a-z_0-9]*([^()]*) __attribute__((weak))' "$MV"/wrapper/*.h | sed -E 's/^([a-z_0-9]*)\(.*/-Wl,-U,_\1/' | sort -u | tr '\n' ' ')"
+  $LD $LINK $OBJS $LIBS -lpthread $WEAK -o "$OUT/$BIN/Contents/MacOS/$NAME"   # -U: the engine's optional weak hooks may be absent
   $STRIP "$OUT/$BIN/Contents/MacOS/$NAME" || true
   cat > "$OUT/$BIN/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
