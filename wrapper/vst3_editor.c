@@ -22,6 +22,7 @@
 #else
 #define MPC_PLATFORM_TYPE "HWND"
 #endif
+#include <time.h>
 #include <cairo.h>
 void *mpc_plat_open(void *parent, int w, int h, void *ctx);
 void mpc_plat_close(void *m);
@@ -50,7 +51,8 @@ int mpc_plat_menu(void *m, const char *const *items, int n, int checked, double 
 #define MAX_TABS 32
 #define DRAG_PX 300.0     /* a vertical drag across this many skin pixels covers a knob's whole range */
 
-enum { IT_IMG, IT_FILM, IT_BTN, IT_LABEL, IT_HIT, IT_XY, IT_GRAPH, IT_POINT };
+enum { IT_IMG, IT_FILM, IT_BTN, IT_LABEL, IT_HIT, IT_XY, IT_GRAPH, IT_POINT, IT_METER, IT_TRACE };
+#define TRACE_N 256       /* a trace's history: this many values across its box */
 enum { GR_FILL, GR_BIPOLAR, GR_LINE };
 enum { HIT_RADIO, HIT_TOGGLE, HIT_DRAG };
 
@@ -62,6 +64,9 @@ typedef struct {
     char *text;
     int ncond;
     cond_t cond[4];
+    float *hist;              /* IT_TRACE: TRACE_N values, oldest first from hpos; sampled every size2 seconds */
+    int hpos;
+    double size2, last_t;
 } item_t;
 
 typedef struct {
@@ -125,7 +130,7 @@ static void skin_fonts(skin_t *s, const char *dir) {
 
 static void skin_free(skin_t *s) {
     if (!s) return;
-    for (int i = 0; i < s->nitems; i++) free(s->items[i].text);
+    for (int i = 0; i < s->nitems; i++) { free(s->items[i].text); free(s->items[i].hist); }
     free(s->items);
     for (int i = 0; i < s->nimg; i++) { free(s->imgname[i]); if (s->img[i]) cairo_surface_destroy(s->img[i]); }
     for (int k = 0; k < 3; k++) if (s->font[k]) cairo_font_face_destroy(s->font[k]);   /* FreeType goes with them (ft_done) */
@@ -166,7 +171,8 @@ static skin_t *skin_load(void) {
         }
         int kind = !strcmp(fl[0], "img") ? IT_IMG : !strcmp(fl[0], "film") ? IT_FILM : !strcmp(fl[0], "btn") ? IT_BTN
                  : !strcmp(fl[0], "label") ? IT_LABEL : !strcmp(fl[0], "hit") ? IT_HIT : !strcmp(fl[0], "xy") ? IT_XY
-                 : !strcmp(fl[0], "graph") ? IT_GRAPH : !strcmp(fl[0], "point") ? IT_POINT : -1;
+                 : !strcmp(fl[0], "graph") ? IT_GRAPH : !strcmp(fl[0], "point") ? IT_POINT : !strcmp(fl[0], "meter") ? IT_METER
+                 : !strcmp(fl[0], "trace") ? IT_TRACE : -1;
         if (kind < 0 || tab < 0 || s->nitems == MAX_ITEMS) continue;
         item_t *it = &s->items[s->nitems++];
         it->kind = kind; it->tab = tab;
@@ -185,6 +191,20 @@ static skin_t *skin_load(void) {
         const char *m = field(fl, nf, "mode");
         it->mode = !strcmp(m, "radio") ? HIT_RADIO : !strcmp(m, "drag") ? HIT_DRAG : HIT_TOGGLE;
         if (kind == IT_POINT) { it->param = atoi(field(fl, nf, "px")); it->id = atoi(field(fl, nf, "py")); }
+        if (kind == IT_METER) { it->img = skin_image(s, dir, field(fl, nf, "on")); it->img2 = skin_image(s, dir, field(fl, nf, "off")); }
+        if (kind == IT_TRACE) {
+            it->colour = (uint32_t)strtoul(field(fl, nf, "colour"), NULL, 16);
+            it->size = *field(fl, nf, "size") ? atof(field(fl, nf, "size")) : 2;
+            double secs = *field(fl, nf, "secs") ? atof(field(fl, nf, "secs")) : 10;
+            it->size2 = (secs > 0.5 ? secs : 0.5) / TRACE_N;
+            it->hist = calloc(TRACE_N, sizeof *it->hist);
+            it->hpos = 0; it->last_t = 0;
+        }
+        if ((kind == IT_METER || kind == IT_TRACE) && (it->param < 0 || it->param >= NPARAMS || (kind == IT_TRACE && !it->hist))) {
+            free(it->hist);
+            s->nitems--;
+            continue;
+        }
         if (kind == IT_GRAPH) {
             it->mode = !strcmp(m, "line") ? GR_LINE : !strcmp(m, "bipolar") ? GR_BIPOLAR : GR_FILL;
             it->colour = (uint32_t)strtoul(field(fl, nf, "colour"), NULL, 16);
@@ -333,6 +353,36 @@ static void draw_graph(v3_t *w, cairo_t *cr, const item_t *it) {
     cairo_restore(cr);
 }
 
+/* an SDK Meter: the off picture, then the on picture from the bottom up to the value */
+static void draw_meter(skin_t *s, v3_t *w, cairo_t *cr, const item_t *it) {
+    if (it->img2 >= 0 && s->img[it->img2]) draw_image(cr, s->img[it->img2], it->x, it->y, it->w, it->h, 0, cairo_image_surface_get_height(s->img[it->img2]));
+    double v = clamp01(ed_norm(w, it->param));
+    if (it->img < 0 || !s->img[it->img] || v <= 0) return;
+    cairo_save(cr);
+    cairo_rectangle(cr, it->x, it->y + it->h * (1 - v), it->w, it->h * v);
+    cairo_clip(cr);
+    draw_image(cr, s->img[it->img], it->x, it->y, it->w, it->h, 0, cairo_image_surface_get_height(s->img[it->img]));
+    cairo_restore(cr);
+}
+
+/* an SDK Plotter with history: the values sampled (page_hash), oldest at the left edge, newest at the right */
+static void draw_trace(const item_t *it, cairo_t *cr) {
+    cairo_save(cr);
+    cairo_rectangle(cr, it->x, it->y, it->w, it->h);
+    cairo_clip(cr);
+    for (int i = 0; i < TRACE_N; i++) {
+        double y = it->y + it->h * (1 - clamp01(it->hist[(it->hpos + i) % TRACE_N]));
+        double x = it->x + it->w * (double)i / (TRACE_N - 1);
+        if (!i) cairo_move_to(cr, x, y); else cairo_line_to(cr, x, y);
+    }
+    uint32_t c = it->colour;
+    cairo_set_source_rgba(cr, ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0, ((c >> 24) & 255) / 255.0);
+    cairo_set_line_width(cr, it->size);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
 static void draw_tabs(skin_t *s, cairo_t *cr, int cur) {
     cairo_set_source_rgb(cr, 0.06, 0.06, 0.08);
     cairo_rectangle(cr, 0, 0, s->w, TAB_H);
@@ -383,6 +433,10 @@ static void draw_page(skin_t *s, v3_t *w, cairo_t *cr, int tab) {
             if (k >= 0 && s->img[k]) draw_image(cr, s->img[k], it->x, it->y, it->w, it->h, 0, cairo_image_surface_get_height(s->img[k]));
         } else if (it->kind == IT_GRAPH) {
             draw_graph(w, cr, it);
+        } else if (it->kind == IT_METER) {
+            draw_meter(s, w, cr, it);
+        } else if (it->kind == IT_TRACE) {
+            draw_trace(it, cr);
         } else if (it->kind == IT_POINT && it->img >= 0 && s->img[it->img]) {   /* an XYPad keeps its whole image inside its box */
             cairo_surface_t *im = s->img[it->img];
             int iw = cairo_image_surface_get_width(im), ih = cairo_image_surface_get_height(im);
@@ -403,6 +457,24 @@ static uint64_t page_hash(skin_t *s, v3_t *w, int tab) {
         const item_t *it = &s->items[i];
         if (it->tab != tab || it->kind == IT_HIT || it->kind == IT_IMG) { if (it->tab == tab && it->ncond) h = (h ^ (uint64_t)ed_shown(w, it)) * 1099511628211ull; continue; }
         if (!ed_shown(w, it)) { h = (h ^ 7) * 1099511628211ull; continue; }
+        if (it->kind == IT_TRACE) {   /* sample the value on its own clock; the page changes each time the trace moves on */
+            item_t *t = (item_t *)it;
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            double now = ts.tv_sec + ts.tv_nsec * 1e-9;
+            if (now - t->last_t > 1.0) {   /* first look, or back after a while: start the history flat at the value */
+                float v = (float)ed_norm(w, t->param);
+                for (int k = 0; k < TRACE_N; k++) t->hist[k] = v;
+                t->last_t = now;
+            }
+            while (now - t->last_t >= t->size2) {
+                t->hist[t->hpos] = (float)ed_norm(w, t->param);
+                t->hpos = (t->hpos + 1) % TRACE_N;
+                t->last_t += t->size2;
+            }
+            h = (h ^ (uint64_t)t->hpos) * 1099511628211ull;
+            continue;
+        }
         if (it->kind == IT_LABEL) {
             ed_text(w, it, text, sizeof text);
             for (const char *c = text; *c; c++) h = (h ^ (unsigned char)*c) * 1099511628211ull;
@@ -989,6 +1061,7 @@ int mpc_vst3_snapshot(void *component, int tab, const char *png) {
     if (tab < 0 || tab >= s->ntabs) { skin_free(s); return 0; }
     cairo_surface_t *im = cairo_image_surface_create(CAIRO_FORMAT_RGB24, s->w, s->h + TAB_H);
     cairo_t *cr = cairo_create(im);
+    page_hash(s, w, tab);   /* (starts any trace's history at its value, as a window's first tick does) */
     draw_page(s, w, cr, tab);
     cairo_destroy(cr);
     int ok = cairo_surface_write_to_png(im, png) == CAIRO_STATUS_SUCCESS;

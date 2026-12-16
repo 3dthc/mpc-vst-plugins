@@ -27,6 +27,10 @@ option i (IndexedEnabling: when= panels, open popups). Parameters are the VST2 i
                                               Also a row of "Pitch" Envelopes on constant times (a line). ends=1: the first
                                               value is on the box's left edge and the last on its right, else each is in the
                                               middle of its column.
+    meter   x y w h param= off= on= [if=]      an SDK Meter: the off image, and the on image revealed from the bottom up to the
+                                              value (direction Up; its peak-hold line is not drawn here)
+    trace   x y w h param= colour= size= secs= [if=]   an SDK Plotter with history: the value's last secs seconds as a line
+                                              across the box, newest at the right edge, 0..1 up it (dataMin 0, dataMax 1)
     point   x y w h src= px= py= [if=]        an image placed by two parameters (an SDK XYPad; its touch is not drawn here:
                                               desktop_items "xy" gives the mouse that job)
     xy      x y w h key= edge= [if=]          desktop only: a press, drag, release or wheel inside goes to the engine as
@@ -78,6 +82,12 @@ ENV_LEVELS = ["pitchEnvelopeLevel1Handle", "pitchEnvelopeLevel2Handle", "pitchEn
 def sdk_part(sd, x, y, w, h, params, img):
     """desktop.skin fields of an Akai SDK part (Slider ColourBar / TrackAndThumb, XYPad), or None"""
     dd = sd.get("data", {})
+    if sd["type"] == "Meter" and dd.get("peakImage") and dd.get("direction", "Up") == "Up":
+        return ("meter", x, y, w, h, "param=%d\toff=%s\ton=%s" % (par(dd.get("peakHandle"), params), img(dd.get("inactiveImage", "")) if dd.get("inactiveImage") else "",
+                                                                   img(dd["peakImage"])))
+    if sd["type"] == "Plotter" and dd.get("drawHistory") and (float(dd.get("dataMin", 0)), float(dd.get("dataMax", 1))) == (0.0, 1.0):
+        return ("trace", x, y, w, h, "param=%d\tcolour=%s\tsize=%g\tsecs=%g" % (par(dd.get("dataHandle"), params), dd["lineColourStart"],
+                                                                                 float(dd.get("lineWidth", 2)), float(dd.get("historyTime", 10))))
     if sd["type"] == "XYPad" and dd.get("image"):
         return ("point", x, y, w, h, "src=%s\tpx=%d\tpy=%d" % (img(dd["image"]), par(dd["xPositionHandle"], params), par(dd["yPositionHandle"], params)))
     if sd["type"] == "Envelope" and dd.get("envelopeType") == "Pitch":   # a piece of a longer line
@@ -197,6 +207,8 @@ def convert(skin_dir, out_dir, extra_path=None):
             def add_sdk(part, c_cond):
                 if part[0] in ("graph", "line"):
                     lines.append(part[1:7] + (c_cond,) + part[7:])
+                elif part[0] in ("meter", "trace"):
+                    lines.append("%s\tx=%d\ty=%d\tw=%d\th=%d\t%s%s" % (part + (c_cond,)))
                 else:
                     lines.append("point\tx=%d\ty=%d\tw=%d\th=%d\t%s%s" % (part[1:] + (c_cond,)))
             part = sdk_part(cd, x, y, w, h, {}, img)
