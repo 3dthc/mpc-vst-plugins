@@ -194,7 +194,8 @@ FREE=$(df -Pk "$SYNTHS" 2>/dev/null | awk 'NR==2 { print $4 }'); case "$FREE" in
 [ "$FREE" -ge "$NEED" ] || die "not enough free space on the drive of $SYNTHS: this needs about $(((NEED + 1023) / 1024)) MB, $((FREE / 1024)) MB free. Nothing was changed."
 copy_a "portable/$SKIN" "$STAGE"
 SYNTHS_SED=$(printf '%s' "$SYNTHS" | sed 's/[|&\\]/\\&/g')   # the folder as a sed replacement (| & \ escaped)
-for f in "$STAGE"/Presets/*.xpl; do   # shipped presets name the plugin with the same placeholder as plugin-meta.xml
+for f in "$STAGE"/Presets/*.xpl "$STAGE"/Presets/*/*.xpl; do   # shipped presets (a category is a folder) name the plugin
+    # with the same placeholder as plugin-meta.xml
     [ -f "$f" ] || continue
     sed "s|%payload-path%|$SYNTHS_SED|g" "$f" > "$f.new" && mv "$f.new" "$f"
 done

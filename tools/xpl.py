@@ -143,9 +143,12 @@ def write_programs(cfg_path, tsv, out_dir):
     uid = int.from_bytes(cfg["uid"].encode(), "big")
     so_path = "%%payload-path%%/%s - VST - %s/%s" % (vendor, name, so)
     os.makedirs(out_dir, exist_ok=True)
-    for old in os.listdir(out_dir):
-        if old.endswith(".xpl"):
-            os.remove(os.path.join(out_dir, old))
+    for d, _, fs in os.walk(out_dir, topdown=False):   # the last run's presets, and its category folders once empty
+        for old in fs:
+            if old.endswith(".xpl"):
+                os.remove(os.path.join(d, old))
+        if d != out_dir and not os.listdir(d):
+            os.rmdir(d)
     skip = re.compile(cfg["xpl_skip"]) if cfg.get("xpl_skip") else None
     xc = cfg.get("xpl_category")
     catre = re.compile(xc) if xc and xc != "engine" else None
@@ -173,10 +176,15 @@ def write_programs(cfg_path, tsv, out_dir):
                         shown = m.group("name").strip()
             shown = drop_cat_word(shown, cat)
             fname = clean(shown)[:60] or "Preset"
-            base = "%04d-%s%s" % (n, clean(cat)[:30] + "-" if clean(cat) else "", fname)
+            # A category is a real folder (<out dir>/<category>/NNNN-<name>.xpl), not a "-" in the file name: MPC shows a
+            # preset picked from a name-made folder as "<folder> - <name>", from a real one as just its name (Live II,
+            # 2026-12-17).
+            sub = clean(cat)[:30]
+            base = os.path.join(sub, "%04d-%s" % (n, fname)) if sub else "%04d-%s" % (n, fname)
             while base.lower() in seen:
                 base += "_"
             seen.add(base.lower())
+            os.makedirs(os.path.dirname(os.path.join(out_dir, base)), exist_ok=True)
             with open(os.path.join(out_dir, base + ".xpl"), "w", encoding="utf-8") as o:
                 o.write(xpl(name, vendor, so_path, uid, cfg.get("version", 1000), chunk, preset=None,
                             effect=bool(cfg.get("effect")), date="2026-01-01-00-00"))

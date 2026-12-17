@@ -533,12 +533,13 @@ def main():
         print("tile:", xpl.write_tile(os.path.join(here, cfg["tile"]), skin))
         if cfg.get("xpl_presets"):   # one preset per program (tools/xpl_presets.sh), committed by the port
             src = os.path.join(here, cfg["xpl_presets"])
-            files = sorted(f for f in os.listdir(src) if f.endswith(".xpl"))
+            files = sorted(os.path.relpath(os.path.join(d, f), src) for d, _, fs in os.walk(src) for f in fs
+                           if f.endswith(".xpl"))   # a category is a folder of its own (tools/xpl.py)
             if not files:
                 raise SystemExit("xpl_presets: no .xpl files in %s (run tools/xpl_presets.sh)" % src)
             dst = os.path.join(skin, "Presets")
-            os.makedirs(dst, exist_ok=True)
             for f in files:
+                os.makedirs(os.path.dirname(os.path.join(dst, f)), exist_ok=True)
                 shutil.copyfile(os.path.join(src, f), os.path.join(dst, f))
             print("presets: %d from %s" % (len(files), cfg["xpl_presets"]))
         else:
