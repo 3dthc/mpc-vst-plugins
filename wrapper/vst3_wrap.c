@@ -261,7 +261,7 @@ static int cur_program(v3_t *w) {
 static double prog_norm(int idx) { return NUM_PROGS > 1 ? (double)idx / (NUM_PROGS - 1) : 0; }
 static int prog_index(double v) { return (int)lround(clamp01(v) * (NUM_PROGS > 1 ? NUM_PROGS - 1 : 0)); }
 
-static void program_name(v3_t *w, int idx, char *out, int len) {
+static void program_name_raw(v3_t *w, int idx, char *out, int len) {
     out[0] = 0;
     if (idx < 0 || idx >= NUM_PROGS) return;
 #if defined(NPRESETS)
@@ -276,6 +276,18 @@ static void program_name(v3_t *w, int idx, char *out, int len) {
     else snprintf(out, len, "%s %d", pp->name, (int)lroundf(pp->min) + idx);
 #else
     (void)w; (void)len;
+#endif
+}
+
+#ifdef PROGRAM_TAGS
+#include "program_tag.h"
+#endif
+static void program_name(v3_t *w, int idx, char *out, int len) {
+    program_name_raw(w, idx, out, len);
+#ifdef PROGRAM_TAGS
+    char k[40], cat[64];
+    snprintf(k, sizeof k, "preset_category:%d", idx);
+    if (out[0] && eng_get(w, k, cat, sizeof cat) > 0) { cat[sizeof cat - 1] = 0; program_tag(PROGRAM_TAGS, cat, out, len); }
 #endif
 }
 
