@@ -18,6 +18,7 @@ vst.json (paths are relative to the vst.json's folder):
       "art": "html",                             # optional: draw the skin artwork in a browser (tools/html_art.py)
       "tile": "art/tile.png",                    # optional: 270x110 Instruments-browser tile (+ a Default preset; tools/xpl.py)
       "xpl_presets": "xpl",                      # optional, with "tile": a folder of NNNN-<name>.xpl (tools/xpl_presets.sh), one per program
+      "tile_preset": false,                      # optional, with "tile": ship no Default preset (any .xpl makes MPC list the files, not the programs)
       "xpl_skip": "^USER \\d+ \\(empty\\)$",       # optional: programs tools/xpl_presets.sh leaves out (a regex on the name)
       "effect": true,                            # optional: an audio effect (2 inputs, category Effect); the engine provides process()
       "skin_post": "skin_post.py",               # optional: run as `python3 skin_post.py <skin dir>` after the skin is built, to
@@ -541,7 +542,7 @@ def main():
             for f in files:
                 shutil.copyfile(os.path.join(src, f), os.path.join(dst, f))
             print("presets: %d from %s" % (len(files), cfg["xpl_presets"]))
-        else:
+        elif cfg.get("tile_preset", True):   # false: no Presets/ at all, so MPC lists the plugin's own programs and follows it
             print("preset:", xpl.write_default_preset(skin, cfg["name"], cfg["vendor"], cfg["uid"], cfg["so"],
                                                       cfg.get("version", 1000), bool(cfg.get("effect"))))
 
