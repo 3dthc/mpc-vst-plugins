@@ -831,7 +831,7 @@ static void set_program(wrap_t *w, int idx) {
 #ifndef PROG_NAME_LEN   /* VST2's program-name buffer (kVstMaxProgNameLen); tools/xpl_presets.sh builds with a longer one */
 #define PROG_NAME_LEN 24
 #endif
-static void program_name(wrap_t *w, int idx, char *out) {
+static void program_name_raw(wrap_t *w, int idx, char *out) {
     out[0] = 0;
     if (idx < 0 || idx >= NUM_PROGRAMS) return;
 #if defined(NPRESETS)
@@ -846,6 +846,18 @@ static void program_name(wrap_t *w, int idx, char *out) {
     else snprintf(out, PROG_NAME_LEN, "%s %d", pp->name, (int)lroundf(pp->min) + idx);
 #else
     (void)w;
+#endif
+}
+
+#ifdef PROGRAM_TAGS
+#include "program_tag.h"
+#endif
+static void program_name(wrap_t *w, int idx, char *out) {
+    program_name_raw(w, idx, out);
+#ifdef PROGRAM_TAGS
+    char k[40], cat[64];
+    snprintf(k, sizeof k, "preset_category:%d", idx);
+    if (out[0] && eng_get(w, k, cat, sizeof cat) > 0) { cat[sizeof cat - 1] = 0; program_tag(PROGRAM_TAGS, cat, out, PROG_NAME_LEN); }
 #endif
 }
 
