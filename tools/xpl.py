@@ -69,16 +69,18 @@ def fxb_chunk_set(uid, version, chunk, num_programs=1):
 
 
 def xpl(name, vendor, so_path, uid, version, chunk, preset="Default", effect=False, date=None):
-    """The .xpl text. so_path is what the plugin list's file= says (the installer fills in %payload-path%)."""
+    """The .xpl text. so_path is what the plugin list's file= says (the installer fills in %payload-path%). preset=None
+    leaves out the <preset> line, as Akai's own factory presets do (OPx-4): MPC then names it by its file name alone."""
     state = b64enc(fxb_chunk_set(uid, version, chunk))
     date = date or datetime.datetime.now().strftime("%Y-%m-%d-%H-%M")
     return ('<?xml version="1.0" encoding="UTF-8"?>\n\n<pluginstate>\n  <version file="1" date="%s"/>\n'
             '  <PLUGIN name=%s descriptiveName=%s format="VST" category="%s" manufacturer=%s\n'
             '          version="1.0" file=%s uid="%08x" isInstrument="%d" fileTime="0"\n'
             '          infoUpdateTime="0" numInputs="%d" numOutputs="2" isShell="0"/>\n'
-            '  <preset>%s</preset>\n  <state>%s</state>\n</pluginstate>\n'
+            '%s  <state>%s</state>\n</pluginstate>\n'
             % (date, quoteattr(name), quoteattr(name), "Effect" if effect else "Synth", quoteattr(vendor), quoteattr(so_path), uid,
-               0 if effect else 1, 2 if effect else 0, escape(preset), state))
+               0 if effect else 1, 2 if effect else 0,
+               "  <preset>%s</preset>\n" % escape(preset) if preset else "", state))
 
 
 def png_size(path):
@@ -176,7 +178,7 @@ def write_programs(cfg_path, tsv, out_dir):
                 base += "_"
             seen.add(base.lower())
             with open(os.path.join(out_dir, base + ".xpl"), "w", encoding="utf-8") as o:
-                o.write(xpl(name, vendor, so_path, uid, cfg.get("version", 1000), chunk, preset=pname,
+                o.write(xpl(name, vendor, so_path, uid, cfg.get("version", 1000), chunk, preset=None,
                             effect=bool(cfg.get("effect")), date="2026-01-01-00-00"))
             n += 1
     if not n:
