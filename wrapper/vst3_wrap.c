@@ -1348,13 +1348,17 @@ static uint32_t f_ref(void *s) { (void)s; return 1; }   /* a static object */
 static tresult f_info(void *s, PFactoryInfo *fi) {
     (void)s;
     memset(fi, 0, sizeof *fi);
-    snprintf(fi->vendor, sizeof fi->vendor, "%s", PLUG_VENDOR);
+    snprintf(fi->vendor, sizeof fi->vendor, "%s", PLUG_MAKER);
     return kResultOk;
 }
 static int32_t f_count(void *s) { (void)s; return 1; }
-static void version_string(char *buf, int len) {   /* vst.json "version" 1203 -> "1.2.0.3" */
+static void version_string(char *buf, int len) {   /* the release's own number, else vst.json "version" 1203 -> "1.2.0.3" */
+#ifdef PLUG_RELEASE
+    snprintf(buf, len, "%s", PLUG_RELEASE);
+#else
     int v = PLUG_VERSION;
     snprintf(buf, len, "%d.%d.%d.%d", v / 1000 % 10, v / 100 % 10, v / 10 % 10, v % 10);
+#endif
 }
 static tresult f_class(void *s, int32_t i, PClassInfo *ci) {
     (void)s;
@@ -1379,7 +1383,7 @@ static tresult f_class2(void *s, int32_t i, PClassInfo2 *ci) {
 #else
     snprintf(ci->subCategories, sizeof ci->subCategories, "Instrument|Synth");
 #endif
-    snprintf(ci->vendor, sizeof ci->vendor, "%s", PLUG_VENDOR);
+    snprintf(ci->vendor, sizeof ci->vendor, "%s", PLUG_MAKER);
     version_string(ci->version, sizeof ci->version);
     snprintf(ci->sdkVersion, sizeof ci->sdkVersion, "VST 3.7.0");
     return kResultOk;

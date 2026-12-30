@@ -276,6 +276,7 @@ def gen_params(cfg, params, out, shown=None, here=None):
                 qticks, no_poll, nudge, ngain, refresh, debounce))
     lines += ["static const param_t PARAMS[] = {"] + rows + ["};", "#define NPARAMS %d" % len(params),
               "#define PLUG_NAME %s" % c_str(cfg["name"]), "#define PLUG_VENDOR %s" % c_str(cfg["vendor"]),
+              "#define PLUG_MAKER %s" % c_str(cfg.get("au_vendor") or cfg["vendor"]),
               "#define PLUG_UID 0x%08x /* '%s' */" % (int.from_bytes(cfg["uid"].encode(), "big"), cfg["uid"]),
               "#define PLUG_VERSION %d" % cfg.get("version", 1000)]
     lines += ["#define %s %s" % (k, v) for k, v in cfg.get("defines", {}).items()]

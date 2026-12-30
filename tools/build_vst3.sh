@@ -121,9 +121,11 @@ if [ "$ARCH" = x86_64-win ]; then   # one .vst3 file: the skin and the engine's 
   OBJS="$OBJS $OBJ/embed.o"
   EMBED_CF="-DMPC_EMBED"
 fi
+REL_CF=""
+[[ ! "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || REL_CF="-DPLUG_RELEASE=\"$RELEASE\""
 for f in "$MV/wrapper/vst3_wrap.c" $ADAPTER_SRC; do
   o="$OBJ/$(basename "$f").o"
-  $CC $OPT -std=gnu11 $EDITOR_CF $EMBED_CF -I"$MV/wrapper" -I"$PORT/build" -c "$f" -o "$o"
+  $CC $OPT -std=gnu11 $EDITOR_CF $EMBED_CF $REL_CF -I"$MV/wrapper" -I"$PORT/build" -c "$f" -o "$o"
   OBJS="$OBJS $o"
 done
 VIEW_CLASS="MPCView_$(printf '%s_%s_%s' "$NAME" "$UID4" "$VERSION" | tr -c 'A-Za-z0-9_' '_')"   # per plugin and version

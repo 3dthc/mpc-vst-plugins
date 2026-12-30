@@ -120,13 +120,15 @@ window-size menu are the VST3's:
   or the first four letters of `vendor` with a capital first letter. Keep all three fixed across releases (Logic saves by them).
 - Logic lists Audio Units under a vendor: vst.json `au_vendor` (else `vendor`). Give every plugin of one maker the same
   `au_vendor` and `au_manufacturer`, or Logic shows them under separate vendors.
+- The VST3 shows `au_vendor` (else `vendor`) as its maker too (2026-12-30, offline). Its class ID still comes from `vendor` and
+  `name`, and the MPC build keeps `vendor` (its folder name), so changing how the maker is written breaks no saved project.
 - Parameters: the controls the VST3 lists (not hidden, not the program or bypass parameter); list parameters are Indexed
   with their names, the rest 0..1 with the VST3's value text.
 - Factory presets and the present preset: the VST3 program list. Saved state (`ClassInfo`): the VST3 `getState` bytes in
   `vst3-state`, so it is the same text as the MPC's chunk.
 - MIDI: notes as VST3 events; CC, pitch bend and aftertouch through `IMidiMapping`. Tempo and transport from the host callbacks.
-- Version: a release build reports its own release number (`VERSION` X.Y.Z, set by the workflow) in both Info.plists and the
-  AU's `version`; a local build falls back to vst.json `version`. Before 2026-12-30 every release reported vst.json's. macOS
+- Version: a release build reports its own release number (`VERSION` X.Y.Z, set by the workflow) in both Info.plists, the VST3
+  class and the AU's `version`; a local build falls back to vst.json `version`. Before 2026-12-30 every release reported vst.json's. macOS
   picks the highest AU `version` when two copies are installed, so an old copy left behind can win: keep one copy.
 - Window: the VST3 editor (`NSView`) inside the AU's Cocoa view; Objective-C classes carry `<name>_<uid>_<version>`.
 
