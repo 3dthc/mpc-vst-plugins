@@ -93,7 +93,8 @@ int main(int argc, char **argv) {
 #else
   dlclose(m);
 #endif
-  int ok = bad == 0 && peak > 0.01 && peak < 4 && n > 0;
+  int quiet = getenv("HOST_SILENT") != NULL;   /* vst.json "silent": a tool, which must add no sound at all */
+  int ok = bad == 0 && (quiet ? peak == 0 : peak > 0.01 && peak < 4) && n > 0;
   printf(ok ? "all passed\n" : "FAIL\n");
   return ok ? 0 : 1;
 }

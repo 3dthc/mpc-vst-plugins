@@ -21,6 +21,8 @@ vst.json (paths are relative to the vst.json's folder):
       "tile_preset": false,                      # optional, with "tile": ship no Default preset (any .xpl makes MPC list the files, not the programs)
       "xpl_skip": "^USER \\d+ \\(empty\\)$",       # optional: programs tools/xpl_presets.sh leaves out (a regex on the name)
       "effect": true,                            # optional: an audio effect (2 inputs, category Effect); the engine provides process()
+      "silent": true,                            # optional: an instrument slot plugin that makes no sound (a tool); the MPC desktop
+                                                 #   build's host test then requires silence instead of sound
       "skin_post": "skin_post.py",               # optional: run as `python3 skin_post.py <skin dir>` after the skin is built, to
                                                  #   adjust TUI.json the layout can't express (e.g. per-role live-text sizes/colours)
       "presets": "presets.json",                 # optional: the wrapper's own presets, listed in MPC's PRESET menu

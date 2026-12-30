@@ -301,7 +301,8 @@ finds the folder's files) and the skin unchanged. Sources get `-DMPC_DESKTOP=1 -
 
 - **windows**: mingw-w64 (the `shapey-ci`/GitHub Ubuntu toolchain), static; exports only `VSTPluginMain`/`main`, imports
   only `KERNEL32` and `msvcrt`. `tools/vst2_desktop_host.c` (Windows: `x86_64-w64-mingw32-gcc -static`; macOS: `clang`) loads it as
-  MPC 3 does and plays audio through it.
+  MPC 3 does and plays audio through it. A plugin that is a tool sets `"silent": true` in vst.json (2026-12-30): the test then
+  requires silence, where it otherwise requires sound.
 - **macos**: on a Mac, one universal `<Name>.vst` bundle, ad-hoc signed (MPC 3 accepts any valid signature; sharing needs a
   Developer ID and notarisation, or the user clears the quarantine flag).
 - With no `GUI.json` / `GUI-Popout.json` the window shows `TUI.json` at 0.57 (a 1280 × 628 page is 730 × 358, small text);
