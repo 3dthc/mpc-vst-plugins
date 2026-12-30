@@ -13,7 +13,8 @@ order; a click goes to the last visible `hit` under the pointer. `if=p:i,...` sh
 option i (IndexedEnabling: when= panels, open popups). Parameters are the VST2 indices (params.h).
     mpcskin 1
     size    w= h=                             the page, in MPC pixels (1280 x 628)
-    tab     name=                             a page; the items after it belong to it
+    tab     name= [fn=]                       a page; the items after it belong to it. Pages with the same fn (MPC's function
+                                              key) are sub-pages: one tab in the strip, a click on it again shows the next
     img     x y w h src= [if=]                a still image
     film    x y w h src= param= frames= [if=] a filmstrip frame chosen by the value (knobs, sliders, pictures)
     btn     x y w h on= off= param= id= n= [if=]   on/off image: on while the value is option id of n (n = 1: while on)
@@ -183,7 +184,7 @@ def convert(skin_dir, out_dir, extra_path=None):
             x0, y0, w0, h0 = [int(float(v)) for v in str(tab.get("initialSize", "0 0 1280 628")).split()]
             size = (w0, h0)
             lines.append("size\tw=%d\th=%d" % size)
-        lines.append("tab\tname=%s" % clean(tab["tabName"]))
+        lines.append("tab\tname=%s" % clean(tab["tabName"]) + ("\tfn=%d" % tab["fnKeyIndex"] if "fnKeyIndex" in tab else ""))
         for c in page["componentsData"]:
             cd = c["componentData"]
             x, y, w, h = rect(c["bounds"])

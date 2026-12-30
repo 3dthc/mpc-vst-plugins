@@ -4,7 +4,8 @@
  *
  * The skin comes from tools/desktop_skin.py, which flattens the built skin (TUI.json) into <bundle>/Contents/Resources/skin/
  * desktop.skin and copies its images there: the same rules studio.py preview uses, so the window shows what the offline
- * preview shows. MPC draws the page tabs on its function keys; here a strip above the page holds them.
+ * preview shows. MPC draws the page tabs on its function keys; here a strip above the page holds them. Sub-pages (several
+ * pages on one function key) share a tab, as on MPC: another click on it shows the next one, and dots say which is up.
  *
  * Threads: X11 events and the redraw timer come through the host's IRunLoop (the VST3 rule on Linux), on the host's UI
  * thread, so edits go to the host with performEdit like any controller's. Without an IRunLoop a thread of our own runs both,
@@ -46,7 +47,6 @@ int mpc_plat_menu(void *m, const char *const *items, int n, int checked, double 
 
 #define TAB_H 44          /* the tab strip above the page, in skin pixels */
 #define MAX_ITEMS 8192
-#define MAX_IMAGES 1024
 #define MAX_TABS 32
 #define DRAG_PX 300.0     /* a vertical drag across this many skin pixels covers a knob's whole range */
 
@@ -67,27 +67,45 @@ typedef struct {
 typedef struct {
     int w, h, ntabs;
     char tabname[MAX_TABS][32];
+    int tabkey[MAX_TABS];         /* which tab of the strip a page is under: sub-pages share one */
     item_t *items;
     int nitems;
-    char *imgname[MAX_IMAGES];
-    cairo_surface_t *img[MAX_IMAGES];
-    int nimg;
+    struct { char *name; cairo_surface_t *im; int tried; } *img;   /* read from disk when first drawn: picture() */
+    int nimg, cimg;
+    char dir[700];
     cairo_font_face_t *font[3];   /* Regular, SemiBold, Bold */
     double font_ratio[3];         /* em size for a font height (MPC's height is ascent + descent) */
 } skin_t;
 
 /* ---- the skin file ----------------------------------------------------------------------------------------------- */
-static int skin_image(skin_t *s, const char *dir, const char *name) {
+/* The number of an image, by name. Only the name is kept here: a skin with many themes has thousands of images (OxZygen's
+ * nine: 3861), and a page draws one theme's. */
+static int skin_image(skin_t *s, const char *name) {
     if (!name[0]) return -1;
-    for (int i = 0; i < s->nimg; i++) if (!strcmp(s->imgname[i], name)) return i;
-    if (s->nimg == MAX_IMAGES) return -1;
-    char path[1024];
-    snprintf(path, sizeof path, "%s/%s", dir, name);
-    cairo_surface_t *im = cairo_image_surface_create_from_png(path);
-    if (cairo_surface_status(im) != CAIRO_STATUS_SUCCESS) { cairo_surface_destroy(im); im = NULL; }
-    s->imgname[s->nimg] = strdup(name);
-    s->img[s->nimg] = im;
+    for (int i = s->nimg - 1; i >= 0; i--) if (!strcmp(s->img[i].name, name)) return i;   /* repeats are close together */
+    if (s->nimg == s->cimg) {
+        int c = s->cimg ? 2 * s->cimg : 512;
+        void *m = realloc(s->img, (size_t)c * sizeof *s->img);
+        if (!m) return -1;
+        s->img = m; s->cimg = c;
+    }
+    memset(&s->img[s->nimg], 0, sizeof *s->img);
+    s->img[s->nimg].name = strdup(name);
     return s->nimg++;
+}
+
+/* the image itself, or NULL if it can't be read */
+static cairo_surface_t *picture(skin_t *s, int i) {
+    if (i < 0 || i >= s->nimg) return NULL;
+    if (!s->img[i].tried) {
+        s->img[i].tried = 1;
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", s->dir, s->img[i].name);
+        cairo_surface_t *im = cairo_image_surface_create_from_png(path);
+        if (cairo_surface_status(im) != CAIRO_STATUS_SUCCESS) { cairo_surface_destroy(im); im = NULL; }
+        s->img[i].im = im;
+    }
+    return s->img[i].im;
 }
 
 /* Each face has a FreeType library of its own, freed with it. cairo keeps font faces alive in its caches after
@@ -127,7 +145,8 @@ static void skin_free(skin_t *s) {
     if (!s) return;
     for (int i = 0; i < s->nitems; i++) free(s->items[i].text);
     free(s->items);
-    for (int i = 0; i < s->nimg; i++) { free(s->imgname[i]); if (s->img[i]) cairo_surface_destroy(s->img[i]); }
+    for (int i = 0; i < s->nimg; i++) { free(s->img[i].name); if (s->img[i].im) cairo_surface_destroy(s->img[i].im); }
+    free(s->img);
     for (int k = 0; k < 3; k++) if (s->font[k]) cairo_font_face_destroy(s->font[k]);   /* FreeType goes with them (ft_done) */
     free(s);
 }
@@ -150,8 +169,9 @@ static skin_t *skin_load(void) {
     skin_t *s = calloc(1, sizeof *s);
     s->items = calloc(MAX_ITEMS, sizeof *s->items);
     s->w = 1280; s->h = 628;
+    snprintf(s->dir, sizeof s->dir, "%s", dir);
     char line[4096];
-    int tab = -1;
+    int tab = -1, last_fn = -1;
     while (fgets(line, sizeof line, f)) {
         char *fl[40];
         int nf = 0;
@@ -160,7 +180,13 @@ static skin_t *skin_load(void) {
         if (!nf) continue;
         if (!strcmp(fl[0], "size")) { s->w = atoi(field(fl, nf, "w")); s->h = atoi(field(fl, nf, "h")); continue; }
         if (!strcmp(fl[0], "tab")) {
-            if (s->ntabs < MAX_TABS) snprintf(s->tabname[s->ntabs++], 32, "%s", field(fl, nf, "name"));
+            if (s->ntabs < MAX_TABS) {
+                const char *fn = field(fl, nf, "fn");
+                int t = s->ntabs++, same = t > 0 && *fn && atoi(fn) == last_fn;
+                snprintf(s->tabname[t], 32, "%s", field(fl, nf, "name"));
+                s->tabkey[t] = t == 0 ? 0 : s->tabkey[t - 1] + !same;
+                last_fn = *fn ? atoi(fn) : -1;
+            }
             tab = s->ntabs - 1;
             continue;
         }
@@ -176,8 +202,8 @@ static skin_t *skin_load(void) {
         if (kind == IT_XY)   /* a desktop-only drag area: the engine's parameter by its key */
             for (int k = 0; k < NPARAMS; k++) if (!strcmp(PARAMS[k].key, field(fl, nf, "key"))) it->param = k;
         it->img = it->img2 = -1;
-        if (kind == IT_IMG || kind == IT_FILM || kind == IT_POINT) it->img = skin_image(s, dir, field(fl, nf, "src"));
-        if (kind == IT_BTN) { it->img = skin_image(s, dir, field(fl, nf, "on")); it->img2 = skin_image(s, dir, field(fl, nf, "off")); }
+        if (kind == IT_IMG || kind == IT_FILM || kind == IT_POINT) it->img = skin_image(s, field(fl, nf, "src"));
+        if (kind == IT_BTN) { it->img = skin_image(s, field(fl, nf, "on")); it->img2 = skin_image(s, field(fl, nf, "off")); }
         it->frames = atoi(field(fl, nf, "frames"));
         it->id = atoi(field(fl, nf, "id"));
         it->n = atoi(field(fl, nf, "n"));
@@ -190,16 +216,16 @@ static skin_t *skin_load(void) {
             it->colour = (uint32_t)strtoul(field(fl, nf, "colour"), NULL, 16);
             it->size = *field(fl, nf, "size") ? (float)atof(field(fl, nf, "size")) : 3;
             it->id = atoi(field(fl, nf, "ends"));
-            int k = skin_image(s, dir, field(fl, nf, "src"));
-            if (k >= 0 && s->img[k] && !strcmp(field(fl, nf, "colour"), "reveal")) {   /* a fill: the picture's top colour */
-                cairo_surface_flush(s->img[k]);
-                memcpy(&it->colour, cairo_image_surface_get_data(s->img[k]) + (cairo_image_surface_get_width(s->img[k]) / 2) * 4, 4);
+            int k = skin_image(s, field(fl, nf, "src"));
+            if (picture(s, k) && !strcmp(field(fl, nf, "colour"), "reveal")) {   /* a fill: the picture's top colour */
+                cairo_surface_flush(picture(s, k));
+                memcpy(&it->colour, cairo_image_surface_get_data(picture(s, k)) + (cairo_image_surface_get_width(picture(s, k)) / 2) * 4, 4);
                 uint32_t a = it->colour >> 24;   /* (cairo keeps it premultiplied) */
                 if (a) it->colour = a << 24 | (((it->colour >> 16 & 255) * 255 / a) << 16) | (((it->colour >> 8 & 255) * 255 / a) << 8) | ((it->colour & 255) * 255 / a);
-            } else if (k >= 0 && s->img[k] && cairo_image_surface_get_format(s->img[k]) != CAIRO_FORMAT_A8) {   /* a line: as thick as its image, in its middle pixel's colour */
-                int iw = cairo_image_surface_get_width(s->img[k]), ih = cairo_image_surface_get_height(s->img[k]);
-                cairo_surface_flush(s->img[k]);
-                memcpy(&it->colour, cairo_image_surface_get_data(s->img[k]) + (ih / 2) * cairo_image_surface_get_stride(s->img[k]) + (iw / 2) * 4, 4);
+            } else if (picture(s, k) && cairo_image_surface_get_format(picture(s, k)) != CAIRO_FORMAT_A8) {   /* a line: as thick as its image, in its middle pixel's colour */
+                int iw = cairo_image_surface_get_width(picture(s, k)), ih = cairo_image_surface_get_height(picture(s, k));
+                cairo_surface_flush(picture(s, k));
+                memcpy(&it->colour, cairo_image_surface_get_data(picture(s, k)) + (ih / 2) * cairo_image_surface_get_stride(picture(s, k)) + (iw / 2) * 4, 4);
                 it->colour |= 0xff000000u;
                 it->size = ih;
             }
@@ -333,13 +359,24 @@ static void draw_graph(v3_t *w, cairo_t *cr, const item_t *it) {
     cairo_restore(cr);
 }
 
+/* the tabs of the strip, and the pages under one of them: the first page, *n of them */
+static int tab_keys(const skin_t *s) { return s->ntabs > 0 ? s->tabkey[s->ntabs - 1] + 1 : 1; }
+static int key_pages(const skin_t *s, int key, int *n) {
+    int first = 0;
+    while (first < s->ntabs && s->tabkey[first] < key) first++;
+    for (*n = 0; first + *n < s->ntabs && s->tabkey[first + *n] == key; ) ++*n;
+    return first;
+}
+
 static void draw_tabs(skin_t *s, cairo_t *cr, int cur) {
     cairo_set_source_rgb(cr, 0.06, 0.06, 0.08);
     cairo_rectangle(cr, 0, 0, s->w, TAB_H);
     cairo_fill(cr);
-    double tw = (double)s->w / (s->ntabs > 0 ? s->ntabs : 1);
-    for (int t = 0; t < s->ntabs; t++) {
-        if (t == cur) {
+    int nkeys = tab_keys(s);
+    double tw = (double)s->w / nkeys;
+    for (int t = 0; t < nkeys; t++) {
+        int n, first = key_pages(s, t, &n), on = cur >= first && cur < first + n;
+        if (on) {
             cairo_set_source_rgb(cr, 0.16, 0.16, 0.20);
             cairo_rectangle(cr, t * tw + 2, 4, tw - 4, TAB_H - 8);
             cairo_fill(cr);
@@ -348,8 +385,14 @@ static void draw_tabs(skin_t *s, cairo_t *cr, int cur) {
             cairo_fill(cr);
         }
         item_t lab = { .x = (int)(t * tw), .y = 0, .w = (int)tw, .h = TAB_H, .just = 1, .style = 1, .size = 22,
-                       .colour = t == cur ? 0xffffffffu : 0xff8a8a99u };
-        draw_text(s, cr, &lab, s->tabname[t]);
+                       .colour = on ? 0xffffffffu : 0xff8a8a99u };
+        draw_text(s, cr, &lab, s->tabname[on ? cur : first]);
+        for (int k = 0; n > 1 && k < n; k++) {   /* a dot per sub-page, to the right of the name */
+            double c = on && first + k == cur ? 1.0 : 0.38;
+            cairo_set_source_rgb(cr, c, c, c);
+            cairo_arc(cr, (t + 1) * tw - 18 - 13 * (n - 1 - k), TAB_H / 2.0, 3.5, 0, 6.2831853);
+            cairo_fill(cr);
+        }
     }
 }
 
@@ -366,12 +409,12 @@ static void draw_page(skin_t *s, v3_t *w, cairo_t *cr, int tab) {
     for (int i = 0; i < s->nitems; i++) {
         const item_t *it = &s->items[i];
         if (it->tab != tab || it->kind == IT_HIT || !ed_shown(w, it)) continue;
-        if (it->kind == IT_IMG && it->img >= 0 && s->img[it->img]) {
-            cairo_surface_t *im = s->img[it->img];
+        if (it->kind == IT_IMG && picture(s, it->img)) {
+            cairo_surface_t *im = picture(s, it->img);
             draw_image(cr, im, it->x, it->y, it->w, it->h, 0, cairo_image_surface_get_height(im));
-        } else if (it->kind == IT_FILM && it->img >= 0 && s->img[it->img]) {
+        } else if (it->kind == IT_FILM && picture(s, it->img)) {
             /* frames are image height / count tall; knobs carry one more square frame than numFrames says (studio.py) */
-            cairo_surface_t *im = s->img[it->img];
+            cairo_surface_t *im = picture(s, it->img);
             int iw = cairo_image_surface_get_width(im), ih = cairo_image_surface_get_height(im);
             int n = it->frames > 0 ? it->frames : 127, nimg = ih == (n + 1) * iw ? n + 1 : n;
             double fh = (double)ih / nimg;
@@ -380,11 +423,11 @@ static void draw_page(skin_t *s, v3_t *w, cairo_t *cr, int tab) {
         } else if (it->kind == IT_BTN) {
             int on = it->param >= 0 && ed_option(w, it->param, it->n > 1 ? it->n : 1) == (it->n > 1 ? it->id : 1);
             int k = on ? it->img : it->img2;
-            if (k >= 0 && s->img[k]) draw_image(cr, s->img[k], it->x, it->y, it->w, it->h, 0, cairo_image_surface_get_height(s->img[k]));
+            if (picture(s, k)) draw_image(cr, picture(s, k), it->x, it->y, it->w, it->h, 0, cairo_image_surface_get_height(picture(s, k)));
         } else if (it->kind == IT_GRAPH) {
             draw_graph(w, cr, it);
-        } else if (it->kind == IT_POINT && it->img >= 0 && s->img[it->img]) {   /* an XYPad keeps its whole image inside its box */
-            cairo_surface_t *im = s->img[it->img];
+        } else if (it->kind == IT_POINT && picture(s, it->img)) {   /* an XYPad keeps its whole image inside its box */
+            cairo_surface_t *im = picture(s, it->img);
             int iw = cairo_image_surface_get_width(im), ih = cairo_image_surface_get_height(im);
             draw_image(cr, im, it->x + clamp01(ed_norm(w, it->param)) * (it->w - iw), it->y + (1 - clamp01(ed_norm(w, it->id))) * (it->h - ih), iw, ih, 0, ih);
         } else if (it->kind == IT_LABEL) {
@@ -588,8 +631,11 @@ static void close_popups(view_t *v, int except) {
 
 static void press(view_t *v, double px, double py) {
     if (py < TAB_H) {
-        int t = (int)(px / ((double)v->skin->w / v->skin->ntabs));
-        if (t >= 0 && t < v->skin->ntabs && t != v->tab) { v->tab = t; close_popups(v, -1); v->dirty = 1; }
+        int n, key = (int)(px / ((double)v->skin->w / tab_keys(v->skin)));
+        if (px < 0 || key >= tab_keys(v->skin)) return;
+        int first = key_pages(v->skin, key, &n), t = first;
+        if (v->tab >= first && v->tab < first + n) t = first + (v->tab - first + 1) % n;   /* again: the next sub-page */
+        if (t != v->tab) { v->tab = t; close_popups(v, -1); v->dirty = 1; }
         return;
     }
     const item_t *xy = xy_at(v, px, py - TAB_H, 0), *it = xy ? NULL : hit_at(v, px, py - TAB_H);

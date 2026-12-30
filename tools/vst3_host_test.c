@@ -534,16 +534,21 @@ static void test_window(plug_t *pl, const char *so_path) {
     if (slash) *slash = 0;
     strncat(path, "/../Resources/skin/desktop.skin", sizeof path - strlen(path) - 1);
     FILE *sk = fopen(path, "r");
-    int tabs = 0, hx = 0, hy = 0, hp = -1, htab = 0;
+    int tabs = 0, hx = 0, hy = 0, hp = -1, htab = 0, fn = -1, sub = 0, hsub = 0;   /* tabs of the strip; sub-pages share one */
     double want = 0;
     while (sk && fgets(line, sizeof line, sk)) {
-        if (!strncmp(line, "tab\t", 4)) tabs++;
+        if (!strncmp(line, "tab\t", 4)) {
+            const char *f1 = strstr(line, "\tfn=");
+            int k = f1 ? atoi(f1 + 4) : -1;
+            if (tabs && k >= 0 && k == fn) sub++; else { tabs++; sub = 0; }
+            fn = k;
+        }
         if (hp >= 0 || strncmp(line, "hit\t", 4) || !strstr(line, "mode=radio") || strstr(line, "\tif=")) continue;
         int x, y, w, h, p, id, n;
         if (sscanf(line, "hit\tx=%d\ty=%d\tw=%d\th=%d\tparam=%d\tmode=radio\tid=%d\tn=%d", &x, &y, &w, &h, &p, &id, &n) != 7 || n < 2) continue;
         double v = (double)id / (n - 1);
         if (fabs(pl->e->getParamNormalized(pl->ctrl, (uint32_t)p) - v) < 1e-6) continue;
-        hx = x + w / 2; hy = y + h / 2; hp = p; want = v; htab = tabs - 1;
+        hx = x + w / 2; hy = y + h / 2; hp = p; want = v; htab = tabs - 1; hsub = sub;
     }
     if (sk) fclose(sk);
     Window parent = XCreateSimpleWindow(dpy, DefaultRootWindow(dpy), 0, 0, 1280, 700, 0, 0, 0);   /* never mapped */
@@ -563,13 +568,14 @@ static void test_window(plug_t *pl, const char *so_path) {
         if (!setup(pl, 44100)) CHECK(0, "editor window: setup");
         fake_handler_t fh = { &fh_vtbl, 0, 0, 0, 0xFFFFFFFFu, -1 };
         pl->e->setComponentHandler(pl->ctrl, (IComponentHandler *)&fh);
-        for (int k = 0; k < 4; k++) {   /* press and release on the page's tab (above the page, 44 px), then on the button */
+        int nt = 2 * (hsub + (htab > 0 || hsub == 0));   /* one click opens a tab's first page, each one after it the next */
+        for (int k = 0; k < nt + 2; k++) {   /* press and release on the page's tab (above the page, 44 px), then on the button */
             int type = k & 1 ? ButtonRelease : ButtonPress;
             XEvent e;
             memset(&e, 0, sizeof e);
             e.xbutton.type = type; e.xbutton.display = dpy; e.xbutton.window = kids[0]; e.xbutton.root = root;
-            e.xbutton.x = k < 2 ? (int)((htab + 0.5) * 1280 / tabs) : hx;
-            e.xbutton.y = k < 2 ? 22 : hy + 44;
+            e.xbutton.x = k < nt ? (int)((htab + 0.5) * 1280 / tabs) : hx;
+            e.xbutton.y = k < nt ? 22 : hy + 44;
             e.xbutton.button = Button1; e.xbutton.same_screen = True;
             XSendEvent(dpy, kids[0], False, type == ButtonPress ? ButtonPressMask : ButtonReleaseMask, &e);
         }

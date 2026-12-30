@@ -29,6 +29,7 @@ ADAPTER_SRC=""
 [ -n "$ADAPTER" ] && ADAPTER_SRC="$MV/adapters/$ADAPTER/${ADAPTER}_engine.c"
 CC=gcc; CXX=g++; STRIP=strip; PIC="-fPIC -fvisibility=hidden"
 MAC=""
+RELEASE="${VERSION:-}"   # the release being built ("0.9.0", from the release workflow), if any
 read -r VENDOR UID4 VERSION < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(str(d.get("vendor","mpc")).replace(" ","_"), d.get("uid","none"), int(d.get("version",1000)))' "$CFG")
 if [ "${VST3_TARGET:-}" = macos ]; then
   [ "$(uname -s)" = Darwin ] || { echo "VST3_TARGET=macos builds on a Mac (or a macOS GitHub runner)" >&2; exit 1; }
@@ -164,6 +165,9 @@ fi
 if [ -n "$MAC" ]; then   # Info.plist, PkgInfo, an ad-hoc signature (Apple Silicon refuses unsigned code)
   BID="$(printf '%s' "$VENDOR.$NAME" | tr -c 'A-Za-z0-9.' '-' | tr 'A-Z' 'a-z')"
   VSTR="$(python3 -c 'v=int(__import__("sys").argv[1]); print("%d.%d.%d"%(v//1000%10,v//100%10,v%100))' "$VERSION")"
+  # A release says its own version. macOS and Logic compare Audio Unit versions to notice an update, and vst.json's number
+  # often stayed the same from release to release (Fretty 0.8.6 to 0.8.13 all said 0.8.40).
+  [[ ! "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || VSTR="$RELEASE"
   cat > "$BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -198,7 +202,7 @@ if not m:
     m=(v[0].upper()+v[1:]+"xxxx")[:4]
     if not any(c.isupper() for c in m): m=m[0].upper()+m[1:]
 print(m)' "$CFG")"
-  AUVER="$(python3 -c 'v=int(__import__("sys").argv[1]); print((v//1000%10)<<16 | (v//100%10)<<8 | v%100)' "$VERSION")"
+  AUVER="$(python3 -c 'a,b,c=map(int,__import__("sys").argv[1].split(".")); print(a<<16 | b<<8 | c)' "$VSTR")"
   AUVENDOR="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("au_vendor") or d.get("vendor","mpc"))' "$CFG")"
   AUNAME="$AUVENDOR: $NAME"   # Logic Pro lists Audio Units under the part before ":"
   cat > "$COMP/Contents/Info.plist" <<PLIST
