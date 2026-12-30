@@ -29,7 +29,7 @@ ADAPTER_SRC=""
 [ -n "$ADAPTER" ] && ADAPTER_SRC="$MV/adapters/$ADAPTER/${ADAPTER}_engine.c"
 CC=gcc; CXX=g++; STRIP=strip; PIC="-fPIC -fvisibility=hidden"
 MAC=""
-RELEASE="${VERSION:-}"   # the release being built ("0.9.0", from the release workflow), if any
+RELEASE="${VERSION:-}"   # the release being built ("1.2.3", from the release workflow), if any
 read -r VENDOR UID4 VERSION < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(str(d.get("vendor","mpc")).replace(" ","_"), d.get("uid","none"), int(d.get("version",1000)))' "$CFG")
 if [ "${VST3_TARGET:-}" = macos ]; then
   [ "$(uname -s)" = Darwin ] || { echo "VST3_TARGET=macos builds on a Mac (or a macOS GitHub runner)" >&2; exit 1; }

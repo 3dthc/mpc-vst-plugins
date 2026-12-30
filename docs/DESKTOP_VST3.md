@@ -125,6 +125,9 @@ window-size menu are the VST3's:
 - Factory presets and the present preset: the VST3 program list. Saved state (`ClassInfo`): the VST3 `getState` bytes in
   `vst3-state`, so it is the same text as the MPC's chunk.
 - MIDI: notes as VST3 events; CC, pitch bend and aftertouch through `IMidiMapping`. Tempo and transport from the host callbacks.
+- Version: a release build reports its own release number (`VERSION` X.Y.Z, set by the workflow) in both Info.plists and the
+  AU's `version`; a local build falls back to vst.json `version`. Before 2026-12-30 every release reported vst.json's. macOS
+  picks the highest AU `version` when two copies are installed, so an old copy left behind can win: keep one copy.
 - Window: the VST3 editor (`NSView`) inside the AU's Cocoa view; Objective-C classes carry `<name>_<uid>_<version>`.
 
 `tools/release_vst3.sh` installs the component on the runner, runs `auval -strict -v <type> <uid> <manufacturer>` (a fail
@@ -214,6 +217,9 @@ X11 are installed (`pkg-config cairo freetype2 x11`).
   layout: give those parameters `"host": true` (or `false` to leave one out), or a DAW can't see or automate them.
 - **Pages.** MPC puts page tabs on its function keys; here a strip above the page holds them. The window is the page
   (1280 x 628) plus the 44 px strip, and resizes keeping that shape.
+  Pages on the same function key (FX and FX 2) share one tab, as on the device: click it again for the next one, and dots on
+  the tab show which is open (2026-12-30, offline: tools/vst3_host_test.c). A skin can have any number of images; each loads
+  when its page is first drawn.
 - **Mouse.** A click is a touch:
   - buttons and list options pick their option
   - toggles flip
